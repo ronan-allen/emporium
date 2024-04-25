@@ -8,8 +8,11 @@ def rename_directories(directory, dryrun=False):
             old_name = os.path.join(root, d)
             new_name = re.sub(r'\[[^\]]*\]|\([^)]*\)', '', old_name).strip()
             if new_name != old_name:
-                print(f"Would rename: {old_name} -> {new_name}")
-                if not dryrun:
+                if dryrun:
+                    print("\033[91mOld Directory:\033[0m", old_name)
+                    print("\033[92mNew Directory:\033[0m", new_name)
+                    print("\n")  # Line break between entries
+                else:
                     try:
                         os.rename(old_name, new_name)
                         print("\033[92mRenamed:\033[0m", old_name, "->", new_name)
@@ -18,11 +21,9 @@ def rename_directories(directory, dryrun=False):
                         print("\033[91m{}\033[0m".format(str(e)))
 
 def main():
-    # Get current directory
     directory = os.getcwd()
     dryrun = False
 
-    # Check for command-line argument 'dryrun'
     if len(sys.argv) > 1 and sys.argv[1].lower() == 'dryrun':
         dryrun = True
 
