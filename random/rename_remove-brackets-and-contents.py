@@ -19,6 +19,7 @@ def rename_directories(directory, dryrun=False):
                     except Exception as e:
                         print("\033[91mError renaming:\033[0m", old_name, "->", new_name)
                         print("\033[91m{}\033[0m".format(str(e)))
+        break  # Stop os.walk after the first iteration at the current directory level
 
 def main():
     directory = os.getcwd()
