@@ -6,7 +6,9 @@ def rename_directories(directory, dryrun=False):
     for root, dirs, _ in os.walk(directory):
         for d in dirs:
             old_name = os.path.join(root, d)
-            new_name = re.sub(r'\[[^\]]*\]|\([^)]*\)|\{[^}]*\}', '', old_name).strip()
+            new_dir_name = re.sub(r'^\s+', '', d)
+            new_dir_name = re.sub(r'\[[^\]]*\]|\([^)]*\)|\{[^}]*\}', '', new_dir_name).strip()
+            new_name = os.path.join(root, new_dir_name)
             if new_name != old_name:
                 if dryrun:
                     print("\033[91mOld Directory:\033[0m", old_name)
