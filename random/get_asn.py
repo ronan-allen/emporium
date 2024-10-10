@@ -1,4 +1,22 @@
-# This script will take IPs, then give the ASN with their associated IPs
+# ========================================
+# ==       ======  =====  ====  ==  ====  =
+# ==  ====  ====    ====  ====  ==  ====  =
+# ==  ====  ===  ==  ===  ====  ==  ====  =
+# ==  ===   ==  ====  ==  ====  ==  ====  =
+# ==      ====  ====  ==   ==   ==        =
+# ==  ====  ==        ===  ==  ===  ====  =
+# ==  ====  ==  ====  ===  ==  ===  ====  =
+# ==  ====  ==  ====  ====    ====  ====  =
+# ==  ====  ==  ====  =====  =====  ====  =
+# ========================================
+#
+# Script Name  : get_as.py
+# Author       : Ronan Allen
+# Date         : 10/10/2024
+# Description  : This script will use IPs it's given and query ipinfo,io and show the ASN / Organization the IPs are allocted to.
+#
+# ========================================
+
 import sys, requests
 from collections import defaultdict
 
