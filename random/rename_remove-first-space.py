@@ -1,3 +1,21 @@
+# ========================================
+# ==       ======  =====  ====  ==  ====  =
+# ==  ====  ====    ====  ====  ==  ====  =
+# ==  ====  ===  ==  ===  ====  ==  ====  =
+# ==  ===   ==  ====  ==  ====  ==  ====  =
+# ==      ====  ====  ==   ==   ==        =
+# ==  ====  ==        ===  ==  ===  ====  =
+# ==  ====  ==  ====  ===  ==  ===  ====  =
+# ==  ====  ==  ====  ====    ====  ====  =
+# ==  ====  ==  ====  =====  =====  ====  =
+# ========================================
+#
+# Script Name  : rename_remove-first-space.py
+# Author       : [Your Name]
+# Date         : [Current Date]
+# Description  : This script will rename directories in the current directory by removing any leading spaces from their names.
+#
+# ========================================
 import os
 
 def rename_directories():

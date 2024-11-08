@@ -1,3 +1,23 @@
+# ========================================
+# ==       ======  =====  ====  ==  ====  =
+# ==  ====  ====    ====  ====  ==  ====  =
+# ==  ====  ===  ==  ===  ====  ==  ====  =
+# ==  ===   ==  ====  ==  ====  ==  ====  =
+# ==      ====  ====  ==   ==   ==        =
+# ==  ====  ==        ===  ==  ===  ====  =
+# ==  ====  ==  ====  ===  ==  ===  ====  =
+# ==  ====  ==  ====  ====    ====  ====  =
+# ==  ====  ==  ====  =====  =====  ====  =
+# ========================================
+#
+# Script Name  : rename_remove-brackets-and-contents.py
+# Author       : Ronan Allen
+# Date         : 10/10/2024
+# Description  : This script removes brackets and their contents from directory names,
+#                as well as leading spaces. It can do a dry run to preview changes.
+#
+# ========================================
+
 import os
 import re
 import sys
