@@ -1,14 +1,14 @@
-# Emporium
+<h1 align="center"><img src=".github/assets/emporium.webp" alt="Emporium" width="100%"></h1>
 
-Small tools for Linux hosts, Proxmox, media libraries and everyday admin. Each folder has standalone commands you can run without cloning the repository.
+Standalone tools for Linux hosts, Proxmox and media libraries. Open a folder for one-line commands you can run without cloning the repository.
 
-| I want to… | Open | Requirements |
-| --- | --- | --- |
-| Build a Cloud-Init VM or template | [Proxmox](proxmox/) | Proxmox VE, root, interactive terminal |
-| Change a hostname, install Docker or upgrade Debian 11 | [Linux](linux/) | Debian or Alpine, root |
-| Organize media, clean folder names or create CBZs | [Files](files/) | Python 3.10+ |
-| Group public IP addresses by ASN | [Network](network/) | Python 3.10+, IPinfo access |
-| Calculate a credit for part of a billing month | [Web](web/) | Browser, Python 3 for the local server |
+| Toolkit | What you can do |
+| :---: | :--- |
+| <a href="proxmox/"><img src=".github/assets/proxmox.svg" width="36" height="36" alt=""><br><strong>Proxmox</strong></a> | Build a Cloud-Init VM or template.<br><sub>Proxmox VE, root and an interactive terminal</sub> |
+| <a href="linux/"><img src=".github/assets/linux.svg" width="36" height="36" alt=""><br><strong>Linux</strong></a> | Change a hostname, install Docker or upgrade Debian 11.<br><sub>Debian or Alpine and root access</sub> |
+| <a href="files/"><img src=".github/assets/files.svg" width="36" height="36" alt=""><br><strong>Files</strong></a> | Organize media, clean folder names or create CBZs.<br><sub>Python 3.10+</sub> |
+| <a href="network/"><img src=".github/assets/network.svg" width="36" height="36" alt=""><br><strong>Network</strong></a> | Group public IP addresses by ASN.<br><sub>Python 3.10+ and IPinfo access</sub> |
+| <a href="web/"><img src=".github/assets/web.svg" width="36" height="36" alt=""><br><strong>Web</strong></a> | Calculate a credit for part of a billing month.<br><sub>Browser and Python 3 for local preview</sub> |
 
 ## Try a preview
 
