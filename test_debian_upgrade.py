@@ -161,6 +161,33 @@ class UpgradeTests(unittest.TestCase):
             self.assertEqual(out.getvalue().count('7.20 GiB'), boot_device)
             self.assertIn('/boot', out.getvalue())
 
+    def test_noninteractive_package_operations(self):
+        for operation in ('upgrade', 'dist-upgrade', 'check'):
+            with patch.object(subprocess, 'run') as run:
+                u.apt(operation)
+            args, options = run.call_args
+            command = args[0]
+            self.assertEqual(command[-1], operation)
+            self.assertIn('APT::Get::AllowUnauthenticated=false', command)
+            self.assertEqual('-y' in command, operation != 'check')
+            if operation != 'check':
+                self.assertIn('Dpkg::Options::=--force-confold', command)
+            self.assertTrue(options['check'])
+            self.assertEqual(options['stdin'], subprocess.DEVNULL)
+            env = options['env']
+            self.assertEqual(env['DEBIAN_FRONTEND'], 'noninteractive')
+            self.assertEqual(env['NEEDRESTART_MODE'], 'a')
+            self.assertEqual(env['UCF_FORCE_CONFFOLD'], '1')
+            self.assertNotIn('UCF_FORCE_CONFFNEW', env)
+            self.assertEqual(env['APT_LISTCHANGES_FRONTEND'], 'none')
+
+    def test_cancel_before_package_operations(self):
+        with patch.object(u.os, 'geteuid', return_value=0), patch.object(u.sys, 'stdin') as stdin, \
+             patch('builtins.input', return_value=''), patch.object(u, 'apt') as apt:
+            stdin.isatty.return_value = True
+            u.upgrade(12, {}, {}, {})
+            apt.assert_not_called()
+
     def test_candidate(self):
         with patch.object(subprocess, 'check_output', return_value='  Candidate: 12.4+deb12u6'):
             u.check_candidate(12)

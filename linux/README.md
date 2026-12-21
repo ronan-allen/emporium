@@ -43,7 +43,7 @@ The preview checks local package state, free space, architecture and repository 
 
 ### Upgrade
 
-Take a tested full backup or VM snapshot first. Read the target release notes and schedule downtime. Press Enter at the codename prompt to cancel.
+Take a tested full backup or VM snapshot first. Read the target release notes and schedule downtime. Press Enter at the codename prompt to cancel. Confirming once authorizes all routine package changes for this hop. Debconf uses defaults, and dpkg and ucf keep locally modified configuration files. Review any `.dpkg-dist` or `.ucf-dist` files afterwards. A package that requires manual intervention can still stop the run.
 
 ```sh
 ( url=https://raw.githubusercontent.com/ronan-allen/emporium/main/linux/debian-upgrade.py; src=$(if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"; else wget -O - "$url"; fi) && python3 -IB -c "$src" )
@@ -53,7 +53,7 @@ To require a particular next release, add `--target 13` (or 11 or 12) after `"$s
 
 1. Back up APT configuration, dpkg status and package lists under `/var/backups/debian-*-to-*-*/`. Keep these private. They can include repository credentials.
 2. Update the current release fully. A pending reboot can stop the run here. Reboot and rerun after checking the host.
-3. Switch to the next release, refresh signed indexes and simulate the full upgrade. Review removals and answer APT prompts during the minimal and full upgrades.
+3. Switch to the next release, refresh signed indexes and simulate the full upgrade. After the initial codename confirmation, both releases use `apt-get -y` for minimal and full upgrades. APT can remove packages and services can restart automatically. Simulated removals are printed for information.
 4. After successful verification, reboot manually. Check `cat /etc/os-release`, `dpkg --audit`, `systemctl --failed`, networking, SSH and application health before starting another hop.
 
 ### Supported systems and recovery

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interactive, single-release Debian upgrades for standalone hosts (Python 3.7+)."""
+"""Single-confirmation, single-release Debian upgrades for standalone hosts (Python 3.7+)."""
 import argparse
 from collections import namedtuple
 import difflib
@@ -267,15 +267,21 @@ def replace_file(path, text):
 
 def apt(*args):
     # APT in Buster may return success even when an index failed to download.
-    cmd = ['apt-get', '-o', 'APT::Get::Assume-Yes=false', '-o', 'APT::Get::AllowUnauthenticated=false']
-    print('\n  + apt-get', *args, flush=True)
+    cmd = ['apt-get', '-o', 'APT::Get::AllowUnauthenticated=false']
+    env = dict(os.environ, DEBIAN_FRONTEND='noninteractive', APT_LISTCHANGES_FRONTEND='none',
+               NEEDRESTART_MODE='a', UCF_FORCE_CONFFOLD='1')
+    env.pop('UCF_FORCE_CONFFNEW', None)
+    installing = args[0] in ('upgrade', 'dist-upgrade')
+    if installing:
+        cmd.extend(['-y', '-o', 'Dpkg::Options::=--force-confold'])
+    print('\n  + apt-get', '-y' if installing else '', *args, flush=True)
     if args[0] != 'update':
-        subprocess.run(cmd + list(args), check=True)
+        subprocess.run(cmd + list(args), check=True, env=env, stdin=subprocess.DEVNULL)
         return
     errors = False
     with subprocess.Popen(cmd + ['-o', 'APT::Update::Error-Mode=any', '--allow-releaseinfo-change-suite', 'update'],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
-                          errors='replace', env=dict(os.environ, LC_ALL='C')) as proc:
+                          errors='replace', env=dict(env, LC_ALL='C'), stdin=subprocess.DEVNULL) as proc:
         for line in proc.stdout:
             print(line, end='', flush=True)
             errors |= line.startswith(('Err:', 'E:', 'W: Failed to fetch', 'W: Some index files failed'))
@@ -325,7 +331,8 @@ def upgrade(current, files, prepared, target):
     require(sys.stdin.isatty(), 'Use an interactive terminal.')
     name = RELEASE[current + 1]
     print('\nTake a tested backup or VM snapshot and arrange console access first.')
-    print('Services can restart. Read package removal and configuration prompts carefully.')
+    print('APT will accept package changes, including removals, and may restart services.\n'
+          'Local configuration edits will be kept. Reboot manually after verification.')
     if input('Type {} to begin, or Enter to cancel: '.format(name)).strip() != name:
         print('Cancelled. No changes made.')
         return
