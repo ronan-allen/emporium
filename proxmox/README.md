@@ -7,7 +7,7 @@
 ## Preview first
 
 ```sh
-( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/proxmox/cloud-init.py) && python3 -IB -c "$src" --dry-run )
+( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/main/proxmox/cloud-init.py) && python3 -IB -c "$src" --dry-run )
 ```
 
 Choose a distribution, image, VM ID, resources, storage and network. Preview mode still reads cluster inventory and release listings. It skips image staging and VM creation.
@@ -15,7 +15,7 @@ Choose a distribution, image, VM ID, resources, storage and network. Preview mod
 ## Create a VM or template
 
 ```sh
-( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/proxmox/cloud-init.py) && python3 -IB -c "$src" )
+( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/main/proxmox/cloud-init.py) && python3 -IB -c "$src" )
 ```
 
 Use arrow keys and Enter to choose, Esc to go back, F10 to quit and F5 to deploy from the review screen. Configure an SSH public key before first boot. If an import fails after creation, inspect the retained VM using `qm config VMID`.
@@ -23,7 +23,7 @@ Use arrow keys and Enter to choose, Esc to go back, F10 to quit and F5 to deploy
 ## Use a local image
 
 ```sh
-( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/proxmox/cloud-init.py) && python3 -IB -c "$src" --offline )
+( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/main/proxmox/cloud-init.py) && python3 -IB -c "$src" --offline )
 ```
 
 This skips release discovery. The launcher still needs GitHub access. For fully disconnected operation, use a local checkout.

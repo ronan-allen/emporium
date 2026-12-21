@@ -15,12 +15,12 @@ Standalone tools for Linux hosts, Proxmox and media libraries. Open a folder for
 From a directory containing media folders, preview removal of bracketed tags such as `[1080p]`. This leaves the folders untouched.
 
 ```sh
-( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/files/organize.py) && python3 -IB -c "$src" brackets )
+( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/main/files/organize.py) && python3 -IB -c "$src" brackets )
 ```
 
 ## How the commands work
 
-The commands fetch a [specific revision](https://github.com/ronan-allen/emporium/tree/e73c5c5236d2c49b0cc88e587b67aca06a15a389) and run only after a successful download. Review that revision before running anything as root. Use a POSIX shell with curl, or the PowerShell examples in [Files](files/). Python runs in isolated mode with bytecode writing disabled. Standard input stays connected to your terminal.
+The commands fetch the current script from [main](https://github.com/ronan-allen/emporium/tree/main) and run it only after a successful download. The code can change between runs, so review the script before running it as root. Use a POSIX shell with curl, or the PowerShell examples in [Files](files/). Python runs in isolated mode with bytecode writing disabled. Standard input stays connected to your terminal.
 
 No launcher script is saved. The web preview removes its temporary directory on normal exit or Ctrl+C. Files you create, system changes, requested images and deliberate backups persist. Forced termination or a power loss can interrupt cleanup.
 
@@ -30,7 +30,7 @@ No launcher script is saved. The web preview removes its temporary directory on 
 Anonymous raw links require public access. With GitHub CLI authenticated for this repository, define this helper in your current shell.
 
 ```sh
-emporium_get() { gh api -H 'Accept: application/vnd.github.raw+json' "repos/ronan-allen/emporium/contents/$1?ref=e73c5c5236d2c49b0cc88e587b67aca06a15a389"; }
+emporium_get() { gh api -H 'Accept: application/vnd.github.raw+json' "repos/ronan-allen/emporium/contents/$1?ref=main"; }
 ```
 
 Use it in place of the curl fetch. For example, preview a Proxmox deployment as root on a node with GitHub CLI access.
@@ -56,6 +56,6 @@ Use it in place of the curl fetch. For example, preview a Proxmox deployment as 
 
 ## Maintenance
 
-From a checkout on Linux, run `python3 -B check.py` for offline smoke tests. Keep scripts standalone, document their side effects and test on disposable data. When updating a script, commit the code first and refresh the pinned URLs in a follow-up commit. Preserve the pinned revision when merging.
+From a checkout on Linux, run `python3 -B check.py` for offline smoke tests. Keep scripts standalone, document their side effects and test on disposable data. Update the README commands whenever a script path or its arguments change.
 
 Maintained by [Ronan Allen](https://github.com/ronan-allen).

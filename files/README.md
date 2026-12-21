@@ -16,19 +16,19 @@ Run from the directory you want to process. Use Python 3.10+ and curl on Linux o
 | `subtitles` | Move `Film.srt` into an existing `Film/` |
 
 ```sh
-( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/files/organize.py) && python3 -IB -c "$src" trim )
+( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/main/files/organize.py) && python3 -IB -c "$src" trim )
 ```
 
 ```sh
-( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/files/organize.py) && python3 -IB -c "$src" brackets )
+( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/main/files/organize.py) && python3 -IB -c "$src" brackets )
 ```
 
 ```sh
-( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/files/organize.py) && python3 -IB -c "$src" file )
+( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/main/files/organize.py) && python3 -IB -c "$src" file )
 ```
 
 ```sh
-( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/files/organize.py) && python3 -IB -c "$src" subtitles )
+( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/main/files/organize.py) && python3 -IB -c "$src" subtitles )
 ```
 
 ## Create comic archives
@@ -36,7 +36,7 @@ Run from the directory you want to process. Use Python 3.10+ and curl on Linux o
 [create-cbz.py](create-cbz.py) writes one CBZ per visible, nonempty child folder. It verifies the ZIP contents, skips existing archives and keeps the source folders. Use a filesystem supporting hard links. The optional `--delete-originals` flag requires typing `DELETE` for each converted folder.
 
 ```sh
-( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/files/create-cbz.py) && python3 -IB -c "$src" )
+( src=$(curl -fsSL https://raw.githubusercontent.com/ronan-allen/emporium/main/files/create-cbz.py) && python3 -IB -c "$src" )
 ```
 
 ## Windows PowerShell
@@ -44,13 +44,13 @@ Run from the directory you want to process. Use Python 3.10+ and curl on Linux o
 Change `file` to any mode above. Use PowerShell 7.3+ so quotes in the Python source survive native argument passing.
 
 ```powershell
-& { $src = Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/files/organize.py'; py -3 -IB -c $src file }
+& { $src = Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/ronan-allen/emporium/main/files/organize.py'; py -3 -IB -c $src file }
 ```
 
 ```powershell
-& { $src = Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/files/organize.py'; py -3 -IB -c $src subtitles }
+& { $src = Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/ronan-allen/emporium/main/files/organize.py'; py -3 -IB -c $src subtitles }
 ```
 
 ```powershell
-& { $src = Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/ronan-allen/emporium/e73c5c5236d2c49b0cc88e587b67aca06a15a389/files/create-cbz.py'; py -3 -IB -c $src }
+& { $src = Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/ronan-allen/emporium/main/files/create-cbz.py'; py -3 -IB -c $src }
 ```
