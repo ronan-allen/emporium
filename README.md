@@ -5,7 +5,7 @@ Standalone tools for Linux hosts, Proxmox and media libraries. Open a folder for
 | Toolkit | What you can do |
 | :---: | :--- |
 | <a href="proxmox/"><img src=".github/assets/proxmox.svg" width="36" height="36" alt=""><br><strong>Proxmox</strong></a> | Build a Cloud-Init VM or template.<br><sub>Proxmox VE, root and an interactive terminal</sub> |
-| <a href="linux/"><img src=".github/assets/linux.svg" width="36" height="36" alt=""><br><strong>Linux</strong></a> | Change a hostname, install Docker or upgrade Debian 11.<br><sub>Debian or Alpine and root access</sub> |
+| <a href="linux/"><img src=".github/assets/linux.svg" width="36" height="36" alt=""><br><strong>Linux</strong></a> | Change a hostname, install Docker or upgrade Debian 10 through 13.<br><sub>Debian or Alpine and root access</sub> |
 | <a href="files/"><img src=".github/assets/files.svg" width="36" height="36" alt=""><br><strong>Files</strong></a> | Organize media, clean folder names or create CBZs.<br><sub>Python 3.10+</sub> |
 | <a href="network/"><img src=".github/assets/network.svg" width="36" height="36" alt=""><br><strong>Network</strong></a> | Group public IP addresses by ASN.<br><sub>Python 3.10+ and IPinfo access</sub> |
 | <a href="web/"><img src=".github/assets/web.svg" width="36" height="36" alt=""><br><strong>Web</strong></a> | Calculate a credit for part of a billing month.<br><sub>Browser and Python 3 for local preview</sub> |
@@ -51,7 +51,7 @@ Use it in place of the curl fetch. For example, preview a Proxmox deployment as 
 | `organize.bat` and `rename_subtitle_create_directory.bat` | `organize.py file` and `organize.py subtitles` |
 | `network/get_asn.py` | [get-asn.py](network/get-asn.py) |
 | Hostname and Docker scripts in `updaters/` | [hostname.sh](linux/hostname.sh) and [docker.sh](linux/docker.sh) detect the OS |
-| `upgrade_debian_11_12.sh` | [debian-11-to-12.sh](linux/debian-11-to-12.sh) |
+| `upgrade_debian_11_12.sh` | [debian-upgrade.py](linux/debian-upgrade.py) |
 | `web/financial/prorata.php` | [prorata.html](web/prorata.html) runs in the browser |
 
 ## Maintenance

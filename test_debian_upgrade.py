@@ -1,0 +1,140 @@
+"""Offline Debian upgrade regression tests. No privileged commands or network access."""
+import importlib.util
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SPEC = importlib.util.spec_from_file_location('upgrader', Path(__file__).parent / 'linux/debian-upgrade.py')
+u = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(u)
+
+
+def fixture(n, deb822=False):
+    suite = u.RELEASE[n]
+    security = u.security(n)
+    if deb822:
+        return f"""Types: deb deb-src
+URIs: http://deb.debian.org/debian
+Suites: {suite} {suite}-updates
+Components: main non-free
+Signed-By: {u.KEY}
+
+Types: deb
+URIs: http://security.debian.org/debian-security
+Suites: {security}
+Components: main
+
+Enabled: no
+Types: deb
+URIs: https://example.invalid/
+Suites: ignored
+Components: main
+"""
+    return f"""# keep this comment
+deb http://deb.debian.org/debian {suite} main non-free
+deb http://deb.debian.org/debian {suite}-updates main
+deb http://security.debian.org/debian-security {security} main
+"""
+
+
+class UpgradeTests(unittest.TestCase):
+    def test_paths(self):
+        for n in (10, 11, 12):
+            for deb822 in (False, True):
+                with self.subTest(version=n, deb822=deb822):
+                    path = Path('debian.sources' if deb822 else 'sources.list')
+                    before = {path: fixture(n, deb822)}
+                    current = u.plan(before, n, n)
+                    target = u.plan(before, n, n+1)
+                    self.assertEqual(u.plan(current, n, n), current)
+                    self.assertEqual(u.plan(target, n+1, n+1), target)
+                    self.assertIn(u.security(n+1), target[path])
+                    self.assertIn(u.RELEASE[n+1]+'-updates', target[path])
+                    self.assertEqual('archive.debian.org' in target[path], n == 10)
+                    self.assertEqual('non-free-firmware' in target[path], n == 11)
+                    if deb822:
+                        self.assertIn('Suites: ignored', target[path])
+                    else:
+                        self.assertIn('# keep this comment', target[path])
+
+    def test_reject_unsupported_sources(self):
+        for line in ('deb https://example.org/debian bookworm main',
+                     'deb https://deb.debian.org/debian bookworm-backports main',
+                     'deb https://deb.debian.org/debian bullseye main',
+                     'deb [trusted=yes] https://deb.debian.org/debian bookworm main'):
+            with self.assertRaises(ValueError):
+                u.plan({Path('bad.list'): fixture(12) + line}, 12, 13)
+
+    def test_failed_index_or_simulation_reverts_files(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(u, 'APT', Path(tmp)):
+            path = u.APT / 'sources.list'
+            path.write_text(fixture(12))
+            before = u.read_sources()
+            with patch.object(u, 'apt'), patch.object(u, 'check_candidate', side_effect=ValueError('bad')):
+                with self.assertRaises(ValueError):
+                    u.activate(before, u.plan(before, 12, 13), 13)
+            self.assertEqual(before, u.read_sources())
+
+    def test_read_only_and_skip_protection(self):
+        with patch.object(u, 'detect', return_value=10), patch.object(u, 'upgrade') as upgrade, \
+             patch.object(u, 'preflight'), patch.object(u, 'read_sources', return_value={Path('sources.list'):fixture(10)}):
+            with patch('sys.argv', ['test', '--dry-run']):
+                u.main()
+            with patch('sys.argv', ['test', '--target', '13']):
+                with self.assertRaises(ValueError):
+                    u.main()
+            upgrade.assert_not_called()
+
+    def test_upgrade_stages(self):
+        for n, failure in [(10, None), (11, None), (12, None), (12, 'update'), (12, 'dist-upgrade')]:
+            with self.subTest(n=n, failure=failure), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                sources = root / 'apt'
+                sources.mkdir()
+                path = sources / 'sources.list'
+                path.write_text(fixture(n))
+                (root / 'status').write_text('test')
+                calls = []
+
+                def command(action):
+                    calls.append(action)
+                    if len(calls) > 4 and failure == action:
+                        raise ValueError('simulated failure')
+
+                with patch.multiple(u, APT=sources, RUN=root, STATUS=root/'status', BACKUPS=root/'backups',
+                                    apt=command, free_space=lambda: None, check_ssh=lambda: None,
+                                    capture=lambda *args: '', check_candidate=lambda v: None, detect=iter((n, n+1)).__next__), \
+                     patch.object(u.os, 'geteuid', return_value=0), patch.object(u.sys, 'stdin') as stdin, \
+                     patch('builtins.input', return_value=u.RELEASE[n+1]):
+                    stdin.isatty.return_value = True
+                    files = u.read_sources()
+                    prepared = u.plan(files, n, n)
+                    target = u.plan(files, n, n+1)
+                    if failure:
+                        with self.assertRaisesRegex(ValueError, 'simulated failure'):
+                            u.upgrade(n, files, prepared, target)
+                    else:
+                        u.upgrade(n, files, prepared, target)
+                        self.assertEqual(calls, ['update', 'check', 'upgrade', 'dist-upgrade',
+                                                 'update', 'upgrade', 'dist-upgrade', 'check'])
+                    self.assertEqual(u.read_sources(), prepared if failure == 'update' else target)
+                    backup = next((root/'backups').iterdir())
+                    self.assertEqual((backup/'apt/sources.list').read_text(), fixture(n))
+                    self.assertEqual(backup.stat().st_mode & 0o077, 0)
+
+    def test_legacy_security_host(self):
+        path = Path('sources.list')
+        old = fixture(10).replace('security.debian.org/debian-security', 'security.debian.org/')
+        self.assertIn('archive.debian.org/debian-security bullseye-security', u.plan({path: old}, 10, 11)[path])
+
+    def test_candidate(self):
+        with patch.object(subprocess, 'check_output', return_value='  Candidate: 12.4+deb12u6'):
+            u.check_candidate(12)
+            with self.assertRaises(ValueError):
+                u.check_candidate(13)
+
+
+if __name__ == '__main__':
+    unittest.main()

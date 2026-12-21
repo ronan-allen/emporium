@@ -22,12 +22,47 @@ Replace `vm-01` with a single host label. [hostname.sh](hostname.sh) updates the
 
 Check the result with `docker --version` and `docker compose version`.
 
-## Upgrade Debian 11 to 12
+## Upgrade Debian
 
-[debian-11-to-12.sh](debian-11-to-12.sh) is for standalone Bullseye machines with a single standard Debian sources.list. Do not use it for Proxmox, containers, custom mirrors or third-party repositories. Read the [Bookworm upgrade notes](https://www.debian.org/releases/bookworm/amd64/release-notes/ch-upgrading.en.html), make a tested backup and arrange console access first.
+[debian-upgrade.py](debian-upgrade.py) detects the installed release and offers **one major upgrade per run**. Use a standalone Debian VM or physical host with Python 3.7+, trusted CA certificates and the Debian archive keyring. On a remote VM, have hypervisor console access and use tmux or screen.
+
+| Installed | Next release | Type to start |
+| --- | --- | --- |
+| 10 Buster | 11 Bullseye | `bullseye` |
+| 11 Bullseye | 12 Bookworm | `bookworm` |
+| 12 Bookworm | 13 Trixie | `trixie` |
+| 13 Trixie | No changes | — |
+
+### Preview
 
 ```sh
-( url=https://raw.githubusercontent.com/ronan-allen/emporium/main/linux/debian-11-to-12.sh; src=$(if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"; else wget -O - "$url"; fi) && sh -c "$src" debian-11-to-12.sh )
+( url=https://raw.githubusercontent.com/ronan-allen/emporium/main/linux/debian-upgrade.py; src=$(if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"; else wget -O - "$url"; fi) && python3 -IB -c "$src" --dry-run )
 ```
 
-Type `bookworm` to start. APT may prompt during the upgrade. The old sources list stays in `/etc/apt/sources.list.bullseye.*`. It cannot roll back installed packages. Review the result before rebooting.
+The preview checks local package state, free space, architecture and repository configuration. It shows the proposed APT edits without writing files, fetching indexes or resolving the upgrade. The launcher itself needs GitHub access.
+
+### Upgrade
+
+Take a tested full backup or VM snapshot first. Read the target release notes and schedule downtime. Press Enter at the codename prompt to cancel.
+
+```sh
+( url=https://raw.githubusercontent.com/ronan-allen/emporium/main/linux/debian-upgrade.py; src=$(if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"; else wget -O - "$url"; fi) && python3 -IB -c "$src" )
+```
+
+To require a particular next release, add `--target 13` (or 11 or 12) after `"$src"` before the final parenthesis. Skips and downgrades are rejected. The [old shell entry point](debian-11-to-12.sh) fetches the same upgrader with the target fixed at 12.
+
+1. Back up APT configuration, dpkg status and package lists under `/var/backups/debian-*-to-*-*/`. Keep these private. They can include repository credentials.
+2. Update the current release fully. A pending reboot can stop the run here. Reboot and rerun after checking the host.
+3. Switch to the next release, refresh signed indexes and simulate the full upgrade. Review removals and answer APT prompts during the minimal and full upgrades.
+4. After successful verification, reboot manually. Check `cat /etc/os-release`, `dpkg --audit`, `systemctl --failed`, networking, SSH and application health before starting another hop.
+
+### Supported systems and recovery
+
+- Standard Debian `.list` and simple deb822 `.sources` files need both main and security entries. The script normalizes official URLs to HTTPS. Debian 10 and 11 use [Debian archives](https://archive.debian.org/). These are migration steps, not long-term destinations. The 11→12 step adds `non-free-firmware` where `non-free` is enabled.
+- Review third-party sources (including Docker CE), backports, pins, holds, custom signing options and mixed suites manually. The script stops on unsupported active entries. Do not use it for Proxmox hosts or containers.
+- Free-space checks are minimums. Review actual APT requirements for your installation. If archive signatures or TLS checks fail, correct the clock, CA certificates or Debian keyring before retrying.
+- If the new indexes or dependency simulation fail, the script attempts to restore the source files changed in that stage. Package changes cannot be undone by restoring APT files. After a package failure, inspect the backup's `progress.log`, `/var/log/apt/term.log` and `dpkg --audit` from a console before rebooting or attempting recovery. The script never forces a reboot or autoremove.
+
+### Debian references
+
+[Debian 11](https://www.debian.org/releases/bullseye/) · [Debian 12 upgrade notes](https://www.debian.org/releases/bookworm/amd64/release-notes/ch-upgrading.en.html) · [Debian 13 upgrade notes](https://www.debian.org/releases/trixie/release-notes/upgrading.en.html) · [Debian 13 known issues](https://www.debian.org/releases/trixie/release-notes/issues.en.html)
