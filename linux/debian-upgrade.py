@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Interactive, single-release Debian upgrades for standalone hosts (Python 3.7+)."""
 import argparse
+from collections import namedtuple
 import difflib
 import fcntl
 import os
@@ -47,7 +48,11 @@ def security(version):
     return 'buster/updates' if version == 10 else RELEASE[version] + '-security'
 
 
-def repository(uri, suites, components, types, current, version, seen):
+Change = namedtuple('Change', 'old new types origin destination firmware')
+
+
+def repository(uri, suites, components, types, current, version, seen, entries):
+    origin = '/'.join(uri.split('/')[:3])
     if re.fullmatch(r'https?://security\.debian\.org/?', uri):
         uri = 'https://security.debian.org/debian-security'
     match = re.fullmatch(r'https?://(deb|security|archive|ftp(?:\.[a-z]{2})?)\.debian\.org/(debian(?:-security)?)/?', uri)
@@ -68,13 +73,17 @@ def repository(uri, suites, components, types, current, version, seen):
             converted.append(suite.replace(RELEASE[current], RELEASE[version], 1))
         if 'deb' in types and 'main' in components:
             seen.add(suite)
-    if current == 11 and version == 12 and 'non-free' in components and 'non-free-firmware' not in components:
+    added = current == 11 and version == 12 and 'non-free' in components and 'non-free-firmware' not in components
+    if added:
         components.append('non-free-firmware')
     host = 'archive' if version <= 11 else 'deb'
+    if entries is not None:
+        for old, new in zip(suites, converted):
+            entries.append(Change(old, new, types, origin, 'https://' + host + '.debian.org', added))
     return 'https://' + host + '.debian.org/' + match[2], ' '.join(converted), ' '.join(components)
 
 
-def convert(text, deb822, current, version, seen):
+def convert(text, deb822, current, version, seen, entries):
     # Preserve comments and disabled repositories. Reject options we cannot carry safely.
     if not deb822:
         result = []
@@ -87,7 +96,7 @@ def convert(text, deb822, current, version, seen):
             require(match, 'Unknown sources.list syntax.')
             kind, options, uri, suite, components = match.groups()
             require(options is None or options == 'signed-by=' + KEY, 'Unsupported APT options.')
-            data = repository(uri, [suite], components.split(), [kind], current, version, seen)
+            data = repository(uri, [suite], components.split(), [kind], current, version, seen, entries)
             prefix = kind + (' [' + options + ']' if options else '')
             result.append(prefix + ' ' + ' '.join(data) + (' #' + comment if mark else '') + '\n')
         return ''.join(result)
@@ -110,7 +119,7 @@ def convert(text, deb822, current, version, seen):
         require(fields.get('signed-by', (0, KEY))[1] == KEY, 'Custom signing key requires manual review.')
         require(fields.get('enabled', (0, 'yes'))[1].lower() == 'yes', 'Invalid Enabled field.')
         data = repository(fields['uris'][1], fields['suites'][1].split(), fields['components'][1].split(),
-                          fields['types'][1].split(), current, version, seen)
+                          fields['types'][1].split(), current, version, seen, entries)
         for field, value in zip(('URIs', 'Suites', 'Components'), data):
             lines[fields[field.lower()][0]] = field + ': ' + value
         blocks[i] = '\n'.join(lines) + ('\n' if blocks[i].endswith('\n') else '')
@@ -129,12 +138,12 @@ def read_sources():
     return files
 
 
-def plan(files, current, version):
+def plan(files, current, version, entries=None):
     seen = set()
     result = {}
     for path, text in files.items():
         try:
-            result[path] = convert(text, path.suffix == '.sources', current, version, seen)
+            result[path] = convert(text, path.suffix == '.sources', current, version, seen, entries)
         except ValueError as error:
             raise ValueError('{}: {}'.format(path, error)) from error
     require(RELEASE[current] in seen, 'Missing Debian main binary repository.')
@@ -149,14 +158,65 @@ def health():
     require(not held, 'Review held packages first:\n' + held)
 
 
+def colour(text, code='1;36'):
+    if sys.stdout.isatty() and 'NO_COLOR' not in os.environ and os.getenv('TERM') != 'dumb':
+        return '\033[' + code + 'm' + text + '\033[0m'
+    return text
+
+
+def section(title):
+    print('\n' + colour(title))
+
+
+def row(label, value):
+    print('  {:<13} {}'.format(label, value))
+
+
+def show_plan(files, prepared, target, entries, detailed):
+    section('APT changes')
+    changed = [str(path) for path in files if files[path] != target[path] or files[path] != prepared[path]]
+    for path in changed:
+        row('File', path)
+    groups = {}
+    mirrors = {}
+    for entry in entries:
+        groups.setdefault((entry.old, entry.new), set()).update(entry.types)
+        if entry.origin != entry.destination:
+            mirrors[entry.origin] = entry.destination
+    for (old, new), kinds in groups.items():
+        label = 'Security' if new.endswith('-security') else 'Updates' if new.endswith('-updates') else 'Base'
+        row(label, '{:<20} →  {:<19} {}'.format(old, new, ' + '.join(sorted(kinds))))
+    if any(entry.old.startswith('bullseye') for entry in entries):
+        row('Preparation', 'Update Bullseye from archive.debian.org first')
+    for old, new in mirrors.items():
+        row('Mirror', old + ' → ' + new)
+    if any(entry.firmware for entry in entries):
+        row('Component', 'Add non-free-firmware alongside non-free')
+    if detailed:
+        for label, first, second in [('Prepare current release', files, prepared), ('Switch release', prepared, target)]:
+            if first == second:
+                continue
+            section(label)
+            for path in first:
+                delta = difflib.unified_diff(first[path].splitlines(True), second[path].splitlines(True),
+                                             str(path), str(path), n=0)
+                for line in delta:
+                    code = '32' if line.startswith('+') else '31' if line.startswith('-') else '36'
+                    print(colour(line.rstrip('\n'), code))
+
+
 def free_space():
+    volumes = {}
     for location in ('/', '/var', '/boot'):
         size = shutil.disk_usage(location)
-        print('  {:8} {:.2f} GiB free'.format(location, size.free / GIB))
+        device = os.stat(location).st_dev
+        volumes.setdefault(device, (size.free, []))[1].append(location)
         if location == '/boot':
             require(size.total >= 768000000 and size.free >= 300000000, 'Insufficient /boot space.')
         else:
             require(size.free >= 2 * GIB, 'Keep at least 2 GiB free on ' + location)
+    for free, paths in volumes.values():
+        row('Free space', '{:.2f} GiB  ({})'.format(free / GIB, ', '.join(paths)))
 
 
 def preflight(current):
@@ -173,7 +233,7 @@ def preflight(current):
             'Custom APT source paths require manual review.')
     require(Path(KEY).is_file(), 'Install debian-archive-keyring before continuing.')
     arch = capture('dpkg', '--print-architecture')
-    print('  Architecture:', arch)
+    row('Host', os.uname().nodename + '  ·  ' + arch)
     supported = {'amd64', 'arm64', 'armhf', 'ppc64el', 's390x'}
     if current < 12:
         supported.update(('i386', 'armel', 'mipsel', 'mips64el'))
@@ -187,6 +247,7 @@ def preflight(current):
     require(not capture('apt-config', 'shell', 'TARGET', 'APT::Default-Release'),
             'Remove or review APT::Default-Release first.')
     health()
+    row('Packages', 'No holds or dpkg audit issues')
     free_space()
 
 
@@ -281,7 +342,7 @@ def upgrade(current, files, prepared, target):
         (backup / 'manual.txt').write_text(capture('apt-mark', 'showmanual') + '\n')
 
         def stage(label):
-            print('\n== ' + label + ' ==', flush=True)
+            section(label)
             with (backup / 'progress.log').open('a') as log:
                 print(label, file=log)
 
@@ -319,7 +380,8 @@ def upgrade(current, files, prepared, target):
 
 def main():
     parser = argparse.ArgumentParser(prog='debian-upgrade.py', description=__doc__)
-    parser.add_argument('--dry-run', '--check', action='store_true', help='read-only checks and source diffs')
+    parser.add_argument('--dry-run', '--check', action='store_true', help='read-only checks and upgrade summary')
+    parser.add_argument('--diff', action='store_true', help='show exact APT edits in addition to the summary')
     parser.add_argument('--target', type=int, choices=(11, 12, 13), help='require this exact next release')
     args = parser.parse_args()
     current = detect()
@@ -330,23 +392,25 @@ def main():
         print('Debian 13 is the latest release covered here. No changes made.')
         return
     require(args.target in (None, current+1), 'Upgrade exactly one release at a time.')
-    print('Emporium  |  Debian {} ({}) → {} ({})'.format(current, RELEASE[current], current+1, RELEASE[current+1]))
-    if current <= 11:
-        print('Legacy migration using signed Debian archives. Continue to a supported release after reboot.')
-    if os.environ.get('SSH_CONNECTION'):
-        print('SSH session detected. Use a console or tmux with out-of-band recovery available.')
+    mode = 'DRY RUN' if args.dry_run else 'UPGRADE'
+    section('EMPORIUM   /   DEBIAN   /   ' + mode)
+    row('Release', 'Debian {} ({})  →  Debian {} ({})'.format(
+        current, RELEASE[current].title(), current+1, RELEASE[current+1].title()))
     preflight(current)
     files = read_sources()
     prepared = plan(files, current, current)
-    target = plan(files, current, current+1)
-    for label, first, second in [('Current release', files, prepared), ('Next release', prepared, target)]:
-        print('\n' + label)
-        for path in first:
-            if first[path] != second[path]:
-                print(''.join(difflib.unified_diff(first[path].splitlines(True), second[path].splitlines(True),
-                                                   str(path), str(path), n=0)))
+    entries = []
+    target = plan(files, current, current+1, entries)
+    show_plan(files, prepared, target, entries, args.diff)
+    if current <= 11:
+        print(colour('\n  Legacy release uses Debian archives. Continue after reboot.', '33'))
+    if os.environ.get('SSH_CONNECTION'):
+        print(colour('\n  SSH session  ·  Use tmux and keep console access available.', '33'))
     if args.dry_run:
-        print('Local checks complete. No changes made. Mirror reachability and dependency resolution are untested.')
+        print(colour('\nLocal checks passed. No changes made.', '1;32'))
+        print('Mirror access and dependencies are checked during the upgrade.')
+        if not args.diff:
+            print('Add --diff to see the exact APT edits.')
         return
     upgrade(current, files, prepared, target)
 

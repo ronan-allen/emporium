@@ -1,5 +1,7 @@
 """Offline Debian upgrade regression tests. No privileged commands or network access."""
 import importlib.util
+import io
+from types import SimpleNamespace
 from pathlib import Path
 import subprocess
 import tempfile
@@ -128,6 +130,36 @@ class UpgradeTests(unittest.TestCase):
         path = Path('sources.list')
         old = fixture(10).replace('security.debian.org/debian-security', 'security.debian.org/')
         self.assertIn('archive.debian.org/debian-security bullseye-security', u.plan({path: old}, 10, 11)[path])
+
+    def test_grouped_preview_and_optional_diff(self):
+        path = Path('/etc/apt/sources.list')
+        text = fixture(12)
+        files = {path: text + text.replace('deb ', 'deb-src ')}
+        for detailed in (False, True):
+            out = io.StringIO()
+            with patch.object(u, 'detect', return_value=12), patch.object(u, 'preflight'), \
+                 patch.object(u, 'read_sources', return_value=files), patch.object(u, 'upgrade') as upgrade, \
+                 patch('sys.stdout', out), patch('sys.argv', ['test', '--dry-run'] + (['--diff'] if detailed else [])):
+                u.main()
+            upgrade.assert_not_called()
+            report = out.getvalue()
+            self.assertEqual(report.count('deb + deb-src'), 3)
+            self.assertEqual(report.count('--- ' + str(path)), 2 if detailed else 0)
+            self.assertEqual('Prepare current release' in report, detailed)
+            self.assertEqual('Switch release' in report, detailed)
+            self.assertNotIn('\x1b', report)
+
+    def test_filesystems_group_by_device_not_free_space(self):
+        size = SimpleNamespace(total=10*u.GIB, free=7.2*u.GIB)
+        for boot_device in (1, 2):
+            def device(path):
+                return SimpleNamespace(st_dev=boot_device if path == '/boot' else 1)
+            out = io.StringIO()
+            with patch.object(u.os, 'stat', side_effect=device), patch.object(u.shutil, 'disk_usage', return_value=size), \
+                 patch('sys.stdout', out):
+                u.free_space()
+            self.assertEqual(out.getvalue().count('7.20 GiB'), boot_device)
+            self.assertIn('/boot', out.getvalue())
 
     def test_candidate(self):
         with patch.object(subprocess, 'check_output', return_value='  Candidate: 12.4+deb12u6'):

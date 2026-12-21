@@ -39,7 +39,7 @@ Check the result with `docker --version` and `docker compose version`.
 ( url=https://raw.githubusercontent.com/ronan-allen/emporium/main/linux/debian-upgrade.py; src=$(if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"; else wget -O - "$url"; fi) && python3 -IB -c "$src" --dry-run )
 ```
 
-The preview checks local package state, free space, architecture and repository configuration. It shows the proposed APT edits without writing files, fetching indexes or resolving the upgrade. The launcher itself needs GitHub access.
+The preview checks local package state, free space, architecture and repository configuration. It groups binary and source entries by suite and lists each filesystem once. Use `--dry-run --diff` for the exact APT edits. Neither preview writes files, fetches indexes or resolves dependencies. The launcher itself needs GitHub access.
 
 ### Upgrade
 
