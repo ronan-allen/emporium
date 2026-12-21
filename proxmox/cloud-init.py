@@ -38,6 +38,7 @@ class Screen:
         self.w = win
         self.memo = {}
         self.history = []
+        self.compute = None
         self.cache = {}
         self.msg = ''
         self.logs = deque(maxlen=100)
@@ -205,6 +206,92 @@ class Screen:
             if k in (c.KEY_END,c.KEY_NPAGE):pos=min(len(rows)-1,pos+count) if k==c.KEY_NPAGE and count else len(rows)-1
             if isinstance(k,str) and k in '123456789' and int(k)<=len(rows):pos=int(k)-1
 
+    def compute_form(self):
+        # Record the form as one step. Keep the draft even when Esc pops that step.
+        old = self.prev('VM settings')
+        if old is not None:
+            return old
+        labels = ('Cluster VM ID', 'VM name', 'CPU cores', 'Memory (MiB)', 'Disk (GiB)')
+        limits = ((100, 999999999), None, (1, 256), (64, 999999999), (1, 999999))
+        if self.compute is None:
+            self.compute = [str(int(api('/cluster/nextid'))), 'cloud-init-vm', '4', '2048', '16']
+        values = self.compute
+        focus, pos, fresh = 0, len(values[0]), True
+        submit = len(labels)
+        while True:
+            self.frame('Virtual hardware and identity', '↑↓ / Tab  Move   Enter  Next   Esc  Back   F10  Quit')
+            if self.H < 18 or self.W < 60:
+                self.key()
+                continue
+            x = self.x
+            gap = 2 if self.H >= 24 else 1
+            width = min(self.span - 19, 60)
+            for i, label in enumerate(labels):
+                y = 8 + i * gap
+                active = focus == i
+                self.put(y, x, ('› ' if active else '  ') + label, 1 if active else 0, 18, active)
+                offset = max(0, pos - width + 1) if active else 0
+                shown = values[i][offset:offset+width]
+                self.put(y, x+18, shown.ljust(width), 2 if active else 5)
+                if active:
+                    cursor = (y, x+18+pos-offset)
+            self.put(9+submit*gap, x+18, '  Continue to storage  →  ', 2 if focus==submit else 1, bold=True)
+            if focus != submit:
+                self.cursor(1)
+                self.w.move(*cursor)
+            key = self.key()
+            enter = key in ('\n', '\r', c.KEY_ENTER)
+            if enter and focus == submit:
+                for i, (value, bounds) in enumerate(zip(values, limits)):
+                    if bounds is None:
+                        if len(value)>253 or not all(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', part)
+                                                      for part in value.split('.')):
+                            self.msg = 'Enter a valid VM name, for example web-01.'
+                            break
+                    else:
+                        low, high = bounds
+                        if not re.fullmatch('[0-9]{1,10}', value) or not low <= int(value) <= high:
+                            self.msg = f'{labels[i]} must be between {low} and {high}.'
+                            break
+                        values[i] = str(int(value))
+                else:
+                    try:
+                        api('/cluster/nextid', '--vmid', values[0])
+                    except subprocess.CalledProcessError:
+                        i = 0
+                        self.msg = 'VM ID unavailable or validation failed. Check the ID.'
+                    else:
+                        return self.save('VM settings', tuple(values))
+                focus, pos, fresh = i, len(values[i]), True
+                continue
+            if enter or key in (c.KEY_DOWN, c.KEY_UP, '\t', c.KEY_BTAB):
+                delta = -1 if key in (c.KEY_UP, c.KEY_BTAB) else 1
+                focus = (focus + delta) % (submit + 1)
+                pos = len(values[focus]) if focus < submit else 0
+                fresh = True
+                self.msg = ''
+                continue
+            if focus == submit or key == c.KEY_RESIZE:
+                continue
+            value = values[focus]
+            if key == c.KEY_LEFT: pos = max(0, pos-1)
+            elif key == c.KEY_RIGHT: pos = min(len(value), pos+1)
+            elif key == c.KEY_HOME: pos = 0
+            elif key == c.KEY_END: pos = len(value)
+            elif key == c.KEY_DC: value = value[:pos]+value[pos+1:]
+            elif key in (c.KEY_BACKSPACE, '\x7f', '\b', '\x15'):
+                if fresh or key == '\x15': value, pos = '', 0
+                elif pos: value, pos = value[:pos-1]+value[pos:], pos-1
+            elif isinstance(key, str) and key.isprintable():
+                if fresh: value, pos = '', 0
+                value = value[:pos]+key+value[pos:]
+                pos += 1
+            else:
+                continue
+            values[focus] = value
+            self.msg = ''
+            fresh = False
+
     def ask(self,label,default=''):
         old=self.prev(label)
         if old is not None:return old
@@ -220,7 +307,7 @@ class Screen:
             if self.H>=26:
                 self.box(15,x,7,w)
                 self.put(16,x+2,'VM CONFIGURATION',1)
-                previous={k:v for k,v in self.history if k in ('Cluster VM ID','Name','CPU cores','Memory in MiB','Disk in GiB')}
+                previous=dict(zip(('Cluster VM ID','Name','CPU cores','Memory in MiB','Disk in GiB'), self.compute or []))
                 for j,key in enumerate(['Cluster VM ID','Name','CPU cores','Memory in MiB','Disk in GiB','Network']):
                     col=x+2+(j//3)*(w//2)
                     val=s if key==label else previous.get(key,self.memo.get('NIC','—') if key=='Network' else '—')
@@ -568,21 +655,9 @@ def wizard():
         if menu('Remote image',['Use once','Keep a local copy and use it\n'+str(dest)],1)==1:
             keep=dest
     title('03  Virtual machine')
-    suggested = int(api('/cluster/nextid'))
-    while True:
-        vmid = str(number('Cluster VM ID',suggested,100,999999999))
-        try:
-            api('/cluster/nextid','--vmid',vmid)
-            break
-        except subprocess.CalledProcessError: warn('Could not validate ID. Choose another or quit.')
-    while True:
-        name = ask('Name','cloud-init-vm')
-        if all(re.fullmatch('[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?',p) for p in name.split('.')): break
-        warn('Use a valid DNS hostname')
+    vmid, name, cores, ram, disk_size = ui.compute_form()
+    size = int(disk_size)
     ui.memo.update(ID=vmid,Name=name)
-    cores = str(number('CPU cores',4,1,256))
-    ram = str(number('Memory in MiB',2048,64,999999999))
-    size = number('Disk in GiB',16,1,999999)
     ui.memo["Size"]=f"{cores}c / {ram}M"
     title('04  Storage')
     disk,ci = storage_choice(stores,size)

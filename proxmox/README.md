@@ -12,6 +12,10 @@
 
 Choose a distribution, image, VM ID, resources, storage and network. Preview mode still reads cluster inventory and release listings. It skips image staging and VM creation.
 
+## Configure the VM
+
+Step 03 shows the cluster VM ID, **VM name**, CPU cores, memory and disk size together. Use Tab or ↑/↓ to move between fields. Start typing to replace the selected value, or use ←/→ to edit it. Enter advances one field. Press Enter on **Continue to storage** to validate the form. Esc from storage returns to the same values.
+
 ## Create a VM or template
 
 ```sh
