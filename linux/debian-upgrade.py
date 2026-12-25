@@ -96,6 +96,16 @@ def repository(uri, suites, components, types, current, version, seen, entries):
     return (uri if preserve else destination + '/' + archive), ' '.join(converted), ' '.join(components)
 
 
+DOCKER_REPO = 'https://download.docker.com/linux/debian'
+
+
+def standard_docker(current, uri, suites, components, keys):
+    # Only the signed stable channel on Docker's Debian endpoint gets automatic handling.
+    return (current == 12 and uri in (DOCKER_REPO, DOCKER_REPO + '/')
+            and suites in (['bookworm'], ['trixie']) and components.split() == ['stable']
+            and len(keys) == 1 and keys[0].startswith('/') and len(keys[0].split()) == 1)
+
+
 def vendor_entry(uri, suites, current, version, entries):
     """Retarget only exact Debian codenames, preserving vendor keys and channels."""
     parts = urlsplit(uri)
@@ -108,7 +118,7 @@ def vendor_entry(uri, suites, current, version, entries):
     # Docker's official Debian endpoint serves both suites. An entry already
     # on Trixie must use Bookworm during preparation, then return to Trixie.
     if (current == 12 and version in (12, 13) and suites == ['trixie']
-            and uri.rstrip('/') == 'https://download.docker.com/linux/debian'):
+            and uri.rstrip('/') == DOCKER_REPO):
         old = 'trixie'
     segments = parts.path.split('/')
     require(not (set(segments + suites) & (set(RELEASE.values()) - {old})),
@@ -134,7 +144,7 @@ def vendor_uri(uri):
     return host != 'debian.org' and not host.endswith('.debian.org')
 
 
-def convert(text, deb822, current, version, seen, entries, vendors):
+def convert(text, deb822, current, version, seen, entries, vendors, report):
     # Preserve comments and disabled repositories. Reject options we cannot carry safely.
     if not deb822:
         result = []
@@ -143,15 +153,18 @@ def convert(text, deb822, current, version, seen, entries, vendors):
             if not body.strip():
                 result.append(line)
                 continue
-            if vendors is not None:
-                vendor = re.fullmatch(r'(\s*deb(?:-src)?\s+(?:\[([^\]]+)\]\s+)?)(\S+)(\s+)(\S+)(.*)', body)
-                if vendor and vendor_uri(vendor[3]):
-                    for option in (vendor[2] or '').split():
-                        require(option.startswith(('arch=', 'signed-by=')), 'Unsupported vendor APT option.')
-                    uri, suites = vendor_entry(vendor[3], [vendor[5]], current, version, vendors)
-                    result.append(vendor[1] + uri + vendor[4] + suites[0] + vendor[6] + mark + comment
-                                  + ('\n' if line.endswith('\n') else ''))
-                    continue
+            vendor = re.fullmatch(r'(\s*deb(?:-src)?\s+(?:\[([^\]]+)\]\s+)?)(\S+)(\s+)(\S+)(.*)', body)
+            if vendor and vendor_uri(vendor[3]):
+                options = (vendor[2] or '').split()
+                keys = [option[10:] for option in options if option.startswith('signed-by=')]
+                require(vendors is not None or standard_docker(current, vendor[3], [vendor[5]], vendor[6], keys),
+                        'Third-party source. Review with --with-vendors --dry-run.')
+                for option in options:
+                    require(option.startswith(('arch=', 'signed-by=')), 'Unsupported vendor APT option.')
+                uri, suites = vendor_entry(vendor[3], [vendor[5]], current, version, report)
+                result.append(vendor[1] + uri + vendor[4] + suites[0] + vendor[6] + mark + comment
+                              + ('\n' if line.endswith('\n') else ''))
+                continue
             match = re.fullmatch(r'\s*(deb(?:-src)?)\s+(?:\[([^\]]+)\]\s+)?(\S+)\s+(\S+)\s+(.+)', body)
             require(match, 'Unknown sources.list syntax.')
             kind, options, uri, suite, components = match.groups()
@@ -174,13 +187,18 @@ def convert(text, deb822, current, version, seen, entries, vendors):
             fields[key] = (idx, value.strip())
         if not fields or fields.get('enabled', (0, 'yes'))[1].lower() == 'no':
             continue
-        if vendors is not None and 'uris' in fields and vendor_uri(fields['uris'][1]):
+        if 'uris' in fields and vendor_uri(fields['uris'][1]):
             require({'types','uris','suites'} <= fields.keys() <=
                     {'types','uris','suites','components','enabled','signed-by','architectures'},
                     'Unsupported vendor deb822 fields.')
             uris = fields['uris'][1].split()
             require(len(uris) == 1, 'Review multi-URI vendor source manually.')
-            uri, suites = vendor_entry(uris[0], fields['suites'][1].split(), current, version, vendors)
+            suites = fields['suites'][1].split()
+            require(vendors is not None or standard_docker(
+                current, uris[0], suites, fields.get('components', (0, ''))[1],
+                fields.get('signed-by', (0, ''))[1].split()),
+                'Third-party source. Review with --with-vendors --dry-run.')
+            uri, suites = vendor_entry(uris[0], suites, current, version, report)
             for field, value in [('URIs', uri), ('Suites', ' '.join(suites))]:
                 idx, previous = fields[field.lower()]
                 if previous != value:
@@ -228,12 +246,14 @@ def read_sources():
     return files
 
 
-def plan(files, current, version, entries=None, vendors=None):
+def plan(files, current, version, entries=None, vendors=None, report=None):
+    if report is None:
+        report = vendors
     seen = set()
     result = {}
     for path, text in files.items():
         try:
-            result[path] = convert(text, path.suffix == '.sources', current, version, seen, entries, vendors)
+            result[path] = convert(text, path.suffix == '.sources', current, version, seen, entries, vendors, report)
         except ValueError as error:
             raise ValueError('{}: {}'.format(path, error)) from error
     require(RELEASE[current] in seen, 'Missing Debian main binary repository.')
@@ -610,14 +630,14 @@ def main():
         current, RELEASE[current].title(), current+1, RELEASE[current+1].title()))
     preflight(current, args.with_vendors)
     files = read_sources()
-    preparation = [] if args.with_vendors else None
-    prepared = plan(files, current, current, vendors=preparation)
-    entries = []
-    vendors = [] if args.with_vendors else None
-    target = plan(files, current, current+1, entries, vendors)
+    preparation, entries, vendors = [], [], []
+    prepared = plan(files, current, current, vendors=preparation if args.with_vendors else None,
+                    report=preparation)
+    target = plan(files, current, current+1, entries, vendors if args.with_vendors else None,
+                  report=vendors)
     show_plan(files, prepared, target, entries, args.diff)
-    if args.with_vendors:
-        section('Third-party sources  /  existing pins retained')
+    if args.with_vendors or vendors:
+        section('Third-party sources  /  existing pins retained' if args.with_vendors else 'Docker repository')
         corrections = {before: during for before, during in preparation if before != during}
         if corrections:
             row('Docker', 'Trixie source detected on Bookworm')
@@ -643,7 +663,7 @@ def main():
         if not args.diff:
             print('Add --diff to see the exact APT edits.')
         return
-    upgrade(current, files, prepared, target, args.with_vendors)
+    upgrade(current, files, prepared, target, args.with_vendors or bool(vendors))
 
 
 if __name__ == '__main__':

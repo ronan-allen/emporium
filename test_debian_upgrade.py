@@ -328,8 +328,37 @@ class UpgradeTests(unittest.TestCase):
                 self.assertEqual(target, u.plan(prepared, 12, 13, vendors=[]))
                 self.assertTrue(preparations[0][1].endswith(' bookworm'))
                 self.assertEqual(files[path], data)
-                with self.assertRaises(ValueError):
-                    u.plan(files, 12, 13)
+                self.assertEqual(u.plan(files, 12, 12), prepared)
+                self.assertEqual(u.plan(files, 12, 13), target)
+                self.assertEqual(u.plan(prepared, 12, 13), target)
+
+    def test_default_docker_scope(self):
+        for source in ['https://other.example/debian bookworm stable',
+                       'https://download.docker.com/linux/debian bookworm test',
+                       'https://download.docker.com/linux/debian-extra bookworm stable',
+                       'https://download.docker.com/linux/debian bullseye stable']:
+            with self.assertRaises(ValueError):
+                u.plan({Path('sources.list'): fixture(12) + 'deb [signed-by=/key] ' + source},12,13)
+        for opts in ('', '[trusted=yes] ', '[signed-by=/key trusted=yes] '):
+            with self.assertRaises(ValueError):
+                u.plan({Path('sources.list'): fixture(12) + 'deb ' + opts +
+                        'https://download.docker.com/linux/debian bookworm stable'},12,13)
+
+    def test_no_flag_docker_upgrade(self):
+        path = Path('docker.list')
+        line = ('deb [arch=amd64 signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] '
+                'https://download.docker.com/linux/debian trixie stable\n')
+        files = {Path('sources.list'):fixture(12), path:line}
+        with patch.object(u,'detect',return_value=12), patch.object(u,'preflight') as pre, \
+             patch.object(u,'read_sources',return_value=files), patch.object(u,'upgrade') as upgrade, \
+             patch.object(u,'report_docker'), patch('sys.argv',['test']), patch('sys.stdout',io.StringIO()) as out:
+            u.main()
+            pre.assert_called_once_with(12,False)
+            self.assertIn('Preparation',out.getvalue())
+            upgrade.assert_called_once_with(12, files, u.plan(files,12,12), u.plan(files,12,13), True)
+        files[Path('extra.list')] = 'deb https://vendor.example/apt bookworm main'
+        with self.assertRaises(ValueError):
+            u.plan(files,12,13)
 
     def test_docker_exception_is_narrow(self):
         uri = 'https://download.docker.com/linux/debian'

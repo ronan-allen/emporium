@@ -53,7 +53,7 @@ If CloudPanel manages packages, keep its pins in place. A supported target OS al
 
 ### Upgrade with vendor repositories and APT pins
 
-Default mode stops for active pins or third-party sources. To keep all existing pins and include third-party HTTP(S) repositories, preview the proposed edits first.
+For Debian 12 → 13, the standard command handles the official Docker HTTPS Debian stable repository with an explicit signing key in either `.list` or `.sources` format. No vendor flag is needed for Docker alone. Active pins and other third-party sources still stop default mode. To keep all existing pins and include third-party HTTP(S) repositories, preview the proposed edits first.
 
 ```sh
 ( url=https://raw.githubusercontent.com/ronan-allen/emporium/main/linux/debian-upgrade.py; src=$(if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"; else wget -O - "$url"; fi) && python3 -IB -c "$src" --with-vendors --dry-run --diff )
@@ -87,7 +87,7 @@ To require a particular next release, add `--target 13` (or 11 or 12) after `"$s
 ### Supported systems and recovery
 
 - Standard Debian `.list` and simple deb822 `.sources` files need both main and security entries. For Debian 12 → 13 the upgrader preserves the Debian cloud image mirror lists at `mirror+file:///etc/apt/mirrors/debian.list` and `mirror+file:///etc/apt/mirrors/debian-security.list`. In deb822 sources it drops `bookworm-backports` from shared suite lists or disables standalone backports stanzas. Re-enable Trixie backports separately if needed. Direct Debian mirror URLs are normalized to HTTPS. Debian 10 and 11 use [Debian archives](https://archive.debian.org/). These are migration steps, not long-term destinations. The 11→12 step adds `non-free-firmware` where `non-free` is enabled.
-- Review third-party sources (including Docker CE), backports, pins, holds, custom signing options and mixed suites manually. Default mode stops on unsupported active entries. Do not use it for Proxmox hosts or containers.
+- Review third-party sources, backports, pins, holds, custom signing options and mixed suites manually. Default mode stops on unsupported active entries. Do not use it for Proxmox hosts or containers.
 - Free-space checks are minimums. Review actual APT requirements for your installation. If archive signatures or TLS checks fail, correct the clock, CA certificates or Debian keyring before retrying.
 - If the new indexes or dependency simulation fail, the script attempts to restore the source files changed in that stage. Package changes cannot be undone by restoring APT files. After a package failure, inspect the backup's `progress.log`, `/var/log/apt/term.log` and `dpkg --audit` from a console before rebooting or attempting recovery. The script never forces a reboot or autoremove.
 
