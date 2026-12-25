@@ -41,6 +41,32 @@ Check the result with `docker --version` and `docker compose version`.
 
 The preview checks local package state, free space, architecture and repository configuration. It groups binary and source entries by suite and lists each filesystem once. Use `--dry-run --diff` for the exact APT edits. Neither preview writes files, fetches indexes or resolves dependencies. The launcher itself needs GitHub access.
 
+### Diagnose an APT pinning stop
+
+Use this read-only report to list active package priorities, repository hosts and suites, installed hosting package versions and holds. It does not refresh APT indexes or start the upgrade.
+
+```sh
+( url=https://raw.githubusercontent.com/ronan-allen/emporium/main/linux/debian-upgrade.py; src=$(if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"; else wget -O - "$url"; fi) && python3 -IB -c "$src" --diagnose )
+```
+
+If CloudPanel manages packages, keep its pins in place. A supported target OS alone does not establish compatibility with an in-place upgrade. Review the report and the vendor's migration guidance before changing the host. Check for private hostnames before sharing output.
+
+### Upgrade with vendor repositories and APT pins
+
+Default mode stops for active pins or third-party sources. To keep all existing pins and include third-party HTTP(S) repositories, preview the proposed edits first.
+
+```sh
+( url=https://raw.githubusercontent.com/ronan-allen/emporium/main/linux/debian-upgrade.py; src=$(if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"; else wget -O - "$url"; fi) && python3 -IB -c "$src" --with-vendors --dry-run --diff )
+```
+
+Check every vendor URL and suite. This mode replaces exact release names such as `bookworm` in URL path segments and suites. It preserves signing options, version-independent channels and pin rules. Rules tied to a specific release may no longer match after switching. It cannot confirm application compatibility. Review vendor instructions, test a clone and take a restorable snapshot before proceeding.
+
+```sh
+( url=https://raw.githubusercontent.com/ronan-allen/emporium/main/linux/debian-upgrade.py; src=$(if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"; else wget -O - "$url"; fi) && python3 -IB -c "$src" --with-vendors )
+```
+
+The live run updates the current release before checking target indexes. Failed index verification or simulation triggers a source rollback for that stage. Simulated removal of common hosting or OpenSSH server packages stops the run. Other packages can still be removed automatically. Manual review remains necessary for mixed releases, unfamiliar repository options, held packages and custom APT defaults.
+
 ### Upgrade
 
 Take a tested full backup or VM snapshot first. Read the target release notes and schedule downtime. Press Enter at the codename prompt to cancel. Confirming once authorizes all routine package changes for this hop. Debconf uses defaults, and dpkg and ucf keep locally modified configuration files. Review any `.dpkg-dist` or `.ucf-dist` files afterwards. A package that requires manual intervention can still stop the run.
@@ -59,7 +85,7 @@ To require a particular next release, add `--target 13` (or 11 or 12) after `"$s
 ### Supported systems and recovery
 
 - Standard Debian `.list` and simple deb822 `.sources` files need both main and security entries. The script normalizes official URLs to HTTPS. Debian 10 and 11 use [Debian archives](https://archive.debian.org/). These are migration steps, not long-term destinations. The 11→12 step adds `non-free-firmware` where `non-free` is enabled.
-- Review third-party sources (including Docker CE), backports, pins, holds, custom signing options and mixed suites manually. The script stops on unsupported active entries. Do not use it for Proxmox hosts or containers.
+- Review third-party sources (including Docker CE), backports, pins, holds, custom signing options and mixed suites manually. Default mode stops on unsupported active entries. Do not use it for Proxmox hosts or containers.
 - Free-space checks are minimums. Review actual APT requirements for your installation. If archive signatures or TLS checks fail, correct the clock, CA certificates or Debian keyring before retrying.
 - If the new indexes or dependency simulation fail, the script attempts to restore the source files changed in that stage. Package changes cannot be undone by restoring APT files. After a package failure, inspect the backup's `progress.log`, `/var/log/apt/term.log` and `dpkg --audit` from a console before rebooting or attempting recovery. The script never forces a reboot or autoremove.
 

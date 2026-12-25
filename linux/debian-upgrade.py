@@ -6,6 +6,7 @@ import difflib
 import fcntl
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 import re
 import shlex
 import shutil
@@ -83,7 +84,36 @@ def repository(uri, suites, components, types, current, version, seen, entries):
     return 'https://' + host + '.debian.org/' + match[2], ' '.join(converted), ' '.join(components)
 
 
-def convert(text, deb822, current, version, seen, entries):
+def vendor_entry(uri, suites, current, version, entries):
+    """Retarget only exact Debian codenames, preserving vendor keys and channels."""
+    parts = urlsplit(uri)
+    host = parts.hostname
+    require(host and parts.scheme in ('http', 'https') and not parts.query and not parts.fragment
+            and parts.username is None, 'Review custom or authenticated APT URL manually.')
+    require(host != 'debian.org' and not host.endswith('.debian.org'),
+            'Unrecognised Debian mirror. Review this source manually.')
+    old, new = RELEASE[current], RELEASE[version]
+    segments = parts.path.split('/')
+    require(not (set(segments + suites) & (set(RELEASE.values()) - {old})),
+            'Mixed vendor releases on ' + host)
+    for token in segments + suites:
+        require(token == old or old not in token, 'Review vendor-specific release syntax on ' + host)
+    path = '/'.join(new if item == old else item for item in segments)
+    target_uri = parts._replace(path=path).geturl()
+    target_suites = [new if item == old else item for item in suites]
+    if entries is not None:
+        before = uri + ' ' + ' '.join(suites)
+        after = target_uri + ' ' + ' '.join(target_suites)
+        entries.append((before, after))
+    return target_uri, target_suites
+
+
+def vendor_uri(uri):
+    host = urlsplit(uri).hostname or ''
+    return host != 'debian.org' and not host.endswith('.debian.org')
+
+
+def convert(text, deb822, current, version, seen, entries, vendors):
     # Preserve comments and disabled repositories. Reject options we cannot carry safely.
     if not deb822:
         result = []
@@ -92,6 +122,15 @@ def convert(text, deb822, current, version, seen, entries):
             if not body.strip():
                 result.append(line)
                 continue
+            if vendors is not None:
+                vendor = re.fullmatch(r'(\s*deb(?:-src)?\s+(?:\[([^\]]+)\]\s+)?)(\S+)(\s+)(\S+)(.*)', body)
+                if vendor and vendor_uri(vendor[3]):
+                    for option in (vendor[2] or '').split():
+                        require(option.startswith(('arch=', 'signed-by=')), 'Unsupported vendor APT option.')
+                    uri, suites = vendor_entry(vendor[3], [vendor[5]], current, version, vendors)
+                    result.append(vendor[1] + uri + vendor[4] + suites[0] + vendor[6] + mark + comment
+                                  + ('\n' if line.endswith('\n') else ''))
+                    continue
             match = re.fullmatch(r'\s*(deb(?:-src)?)\s+(?:\[([^\]]+)\]\s+)?(\S+)\s+(\S+)\s+(.+)', body)
             require(match, 'Unknown sources.list syntax.')
             kind, options, uri, suite, components = match.groups()
@@ -113,6 +152,19 @@ def convert(text, deb822, current, version, seen, entries):
             require(sep and key not in fields and key == key.strip(), 'Unsupported or repeated deb822 field.')
             fields[key] = (idx, value.strip())
         if not fields or fields.get('enabled', (0, 'yes'))[1].lower() == 'no':
+            continue
+        if vendors is not None and 'uris' in fields and vendor_uri(fields['uris'][1]):
+            require({'types','uris','suites'} <= fields.keys() <=
+                    {'types','uris','suites','components','enabled','signed-by','architectures'},
+                    'Unsupported vendor deb822 fields.')
+            uris = fields['uris'][1].split()
+            require(len(uris) == 1, 'Review multi-URI vendor source manually.')
+            uri, suites = vendor_entry(uris[0], fields['suites'][1].split(), current, version, vendors)
+            for field, value in [('URIs', uri), ('Suites', ' '.join(suites))]:
+                idx, previous = fields[field.lower()]
+                if previous != value:
+                    lines[idx] = field + ': ' + value
+            blocks[i] = '\n'.join(lines) + ('\n' if blocks[i].endswith('\n') else '')
             continue
         required = {'types', 'uris', 'suites', 'components'}
         require(required <= fields.keys() <= required | {'signed-by', 'enabled'}, 'Unsupported deb822 fields.')
@@ -138,12 +190,12 @@ def read_sources():
     return files
 
 
-def plan(files, current, version, entries=None):
+def plan(files, current, version, entries=None, vendors=None):
     seen = set()
     result = {}
     for path, text in files.items():
         try:
-            result[path] = convert(text, path.suffix == '.sources', current, version, seen, entries)
+            result[path] = convert(text, path.suffix == '.sources', current, version, seen, entries, vendors)
         except ValueError as error:
             raise ValueError('{}: {}'.format(path, error)) from error
     require(RELEASE[current] in seen, 'Missing Debian main binary repository.')
@@ -219,7 +271,83 @@ def free_space():
         row('Free space', '{:.2f} GiB  ({})'.format(free / GIB, ', '.join(paths)))
 
 
-def preflight(current):
+def pins():
+    paths = [APT / 'preferences']
+    paths.extend(sorted((APT / 'preferences.d').glob('*')))
+    for path in paths:
+        if path.is_file():
+            text = path.read_text(errors='replace')
+            if re.search(r'(?im)^[ \t]*Pin[ \t]*:', text):
+                yield path, text
+
+
+def show_pins(found):
+    section('APT package priorities')
+    if not found:
+        row('Pins', 'None found')
+    for path, text in found:
+        row('File', str(path))
+        for line in text.splitlines():
+            key, _, value = line.partition(':')
+            if key.strip().lower() in ('package', 'pin', 'pin-priority'):
+                value = value.split('#', 1)[0].strip()
+                if '://' in value or '@' in value:
+                    value = '[review locally]'
+                row(key.strip(), value)
+    if any('cloudpanel' in (path.name + text).lower() for path, text in found):
+        print('  CloudPanel priorities detected. Check vendor package compatibility')
+        print('  before switching Debian releases. Leave the pin files in place.')
+
+
+def repo_host(uri):
+    try:
+        return urlsplit(uri).hostname or '[local or custom source]'
+    except ValueError:
+        return '[unrecognised source]'
+
+
+def source_summary(path, text):
+    # Report hostnames only. APT URLs may contain credentials or private paths.
+    if path.suffix == '.sources':
+        for block in re.split(r'\n[ \t]*\n', text):
+            fields = {}
+            for line in re.sub(r'\n[ \t]+', ' ', block).splitlines():
+                key, _, value = line.partition(':')
+                fields[key.strip().lower()] = value.strip()
+            if fields.get('enabled', '').lower() != 'no':
+                for uri in fields.get('uris', '').split():
+                    yield repo_host(uri), fields.get('suites', '?')
+    else:
+        for line in text.splitlines():
+            match = re.match(r'^\s*deb(?:-src)?\s+(?:\[[^]]*\]\s+)?(\S+)\s+(\S+)', line)
+            if match:
+                yield repo_host(match[1]), match[2]
+
+
+def diagnose(current):
+    section('EMPORIUM   /   DEBIAN   /   READ-ONLY DIAGNOSTICS')
+    row('Release', 'Debian {} ({})'.format(current, RELEASE[current]))
+    row('Architecture', capture('dpkg', '--print-architecture'))
+    show_pins(list(pins()))
+    section('Configured APT sources')
+    for path, text in read_sources().items():
+        for host, suites in dict.fromkeys(source_summary(path, text)):
+            if not re.fullmatch(r'[A-Za-z0-9_. +\-]+|buster/updates', suites):
+                suites = '[custom suite]'
+            row(path.name, host + '  ' + suites)
+    section('Installed hosting packages')
+    packages = capture('dpkg-query', '-W', '-f=${db:Status-Abbrev}\\t${Package}\\t${Version}\\n')
+    for line in packages.splitlines():
+        status, package, version = line.split('\t')
+        if status[1:2] == 'i' and re.fullmatch(
+                r'cloudpanel(?:-.*)?|clp(?:-.*)?|nginx(?:-core|-full)?|(?:mysql|mariadb|percona)(?:-community)?-server(?:-[0-9.]+)?|php[0-9.]+-fpm',
+                package):
+            row(package, version)
+    row('Holds', ', '.join(capture('apt-mark', 'showhold').splitlines()) or 'None')
+    print('\nNo changes made. This report does not establish upgrade compatibility.')
+
+
+def preflight(current, with_vendors=False):
     for path in ('/etc/pve/local', '/usr/bin/pveversion', '/usr/sbin/proxmox-backup-manager',
                  '/usr/bin/pmgversion', '/.dockerenv', '/run/.containerenv', '/run/systemd/container'):
         require(not os.path.lexists(path), 'Unsupported Proxmox host or container: ' + path)
@@ -241,9 +369,12 @@ def preflight(current):
     if current == 12:
         require(all(Path('/' + d).is_symlink() for d in ('bin', 'sbin', 'lib')),
                 'Finish the merged-/usr migration before moving to Trixie.')
-    for path in [APT / 'preferences'] + list((APT / 'preferences.d').glob('*')):
-        if path.is_file():
-            require(not re.search(r'(?im)^\s*Pin\s*:', path.read_text()), 'Review APT pinning in ' + str(path))
+    found = list(pins())
+    if found:
+        show_pins(found)
+        if not with_vendors:
+            raise ValueError('No changes made. Use --diagnose or preview with --with-vendors --dry-run.')
+        print('  Vendor mode enabled. Existing package pins will stay active.')
     require(not capture('apt-config', 'shell', 'TARGET', 'APT::Default-Release'),
             'Remove or review APT::Default-Release first.')
     health()
@@ -294,9 +425,16 @@ def check_candidate(version):
     require(re.search(r'(?m)^\s*Candidate:\s+' + str(version) + r'\.', policy),
             'APT did not select base-files for Debian ' + str(version) + '.')
     # Verify dependency resolution before making changes to installed packages.
+    check_removals()
+
+
+def check_removals():
     simulation = capture('apt-get', '-s', 'dist-upgrade')
     removals = re.findall(r'(?m)^Remv (\S+)', simulation)
     print('Simulated removals:', ', '.join(removals) or 'none')
+    protected = [p for p in removals if re.match(
+        r'^(?:cloudpanel|clp|nginx|php[0-9.]*-fpm|(?:mysql|mariadb|percona)(?:-community)?-server|openssh-server)(?:$|[-:])', p)]
+    require(not protected, 'APT would remove hosting or SSH packages: ' + ', '.join(protected))
 
 
 def activate(before, after, version):
@@ -326,7 +464,7 @@ def check_ssh():
                 'Update openssh-server on Bookworm before continuing.')
 
 
-def upgrade(current, files, prepared, target):
+def upgrade(current, files, prepared, target, with_vendors=False):
     require(os.geteuid() == 0, 'Run the interactive upgrade as root.')
     require(sys.stdin.isatty(), 'Use an interactive terminal.')
     name = RELEASE[current + 1]
@@ -358,6 +496,8 @@ def upgrade(current, files, prepared, target):
             activate(files, prepared, current)
             apt('check')
             apt('upgrade')
+            if with_vendors:
+                check_removals()
             apt('dist-upgrade')
             health()
             free_space()
@@ -371,6 +511,8 @@ def upgrade(current, files, prepared, target):
             stage('3/5  Minimal upgrade without new packages')
             apt('upgrade')
             stage('4/5  Full distribution upgrade')
+            if with_vendors:
+                check_removals()
             apt('dist-upgrade')
             stage('5/5  Verify packages and running userspace')
             apt('check')
@@ -387,11 +529,16 @@ def upgrade(current, files, prepared, target):
 
 def main():
     parser = argparse.ArgumentParser(prog='debian-upgrade.py', description=__doc__)
+    parser.add_argument('--with-vendors', action='store_true', help='keep pins and retarget vendor codenames')
+    parser.add_argument('--diagnose', action='store_true', help='read-only APT and hosting package report')
     parser.add_argument('--dry-run', '--check', action='store_true', help='read-only checks and upgrade summary')
     parser.add_argument('--diff', action='store_true', help='show exact APT edits in addition to the summary')
     parser.add_argument('--target', type=int, choices=(11, 12, 13), help='require this exact next release')
     args = parser.parse_args()
     current = detect()
+    if args.diagnose:
+        diagnose(current)
+        return
     require(not (RUN / 'emporium-debian-upgraded').exists(),
             'An upgrade already started this boot. Check its status before rebooting or proceeding.')
     if current == 13:
@@ -403,12 +550,22 @@ def main():
     section('EMPORIUM   /   DEBIAN   /   ' + mode)
     row('Release', 'Debian {} ({})  →  Debian {} ({})'.format(
         current, RELEASE[current].title(), current+1, RELEASE[current+1].title()))
-    preflight(current)
+    preflight(current, args.with_vendors)
     files = read_sources()
-    prepared = plan(files, current, current)
+    prepared = plan(files, current, current, vendors=[] if args.with_vendors else None)
     entries = []
-    target = plan(files, current, current+1, entries)
+    vendors = [] if args.with_vendors else None
+    target = plan(files, current, current+1, entries, vendors)
     show_plan(files, prepared, target, entries, args.diff)
+    if args.with_vendors:
+        section('Third-party sources  /  existing pins retained')
+        for before, after in dict.fromkeys(vendors):
+            if before == after:
+                row('Unchanged', before)
+            else:
+                row('From', before)
+                row('To', after)
+        print(colour('  Verify vendor support and take a restorable snapshot first.', '33'))
     if current <= 11:
         print(colour('\n  Legacy release uses Debian archives. Continue after reboot.', '33'))
     if os.environ.get('SSH_CONNECTION'):
@@ -419,7 +576,7 @@ def main():
         if not args.diff:
             print('Add --diff to see the exact APT edits.')
         return
-    upgrade(current, files, prepared, target)
+    upgrade(current, files, prepared, target, args.with_vendors)
 
 
 if __name__ == '__main__':

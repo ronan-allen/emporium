@@ -188,6 +188,94 @@ class UpgradeTests(unittest.TestCase):
             u.upgrade(12, {}, {}, {})
             apt.assert_not_called()
 
+    def test_cloudpanel_report_is_read_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'preferences.d').mkdir()
+            pin = root / 'preferences.d/00packages.cloudpanel.io.pref'
+            original = 'Package: nginx\nPin: origin packages.cloudpanel.io\nPin-Priority: 990\n'
+            pin.write_text(original)
+            (root / 'sources.list').write_text('deb https://user:secret@packages.cloudpanel.io/private bookworm main\n')
+            out = io.StringIO()
+            with patch.object(u, 'APT', root), patch.object(u, 'detect', return_value=12), \
+                 patch.object(u, 'capture', side_effect=['amd64', 'ii \tcloudpanel\t2.5.0', '']), \
+                 patch.object(u, 'upgrade') as upgrade, patch.object(u, 'preflight') as preflight, \
+                 patch('sys.stdout', out), patch('sys.argv', ['test', '--diagnose']):
+                u.main()
+                preflight.assert_not_called()
+                upgrade.assert_not_called()
+            self.assertEqual(pin.read_text(), original)
+            self.assertIn('990', out.getvalue())
+            self.assertIn('2.5.0', out.getvalue())
+            self.assertIn('packages.cloudpanel.io  bookworm', out.getvalue())
+            self.assertNotIn('secret', out.getvalue())
+            self.assertNotIn('/private', out.getvalue())
+
+    def test_deb822_report(self):
+        rows = list(u.source_summary(Path('debian.sources'), fixture(12, True)))
+        self.assertEqual(rows, [('deb.debian.org', 'bookworm bookworm-updates'),
+                                ('security.debian.org', 'bookworm-security')])
+
+    def test_vendor_mode(self):
+        path = Path('vendor.list')
+        vendor = ('deb [arch=amd64 signed-by=/etc/keyrings/vendor.gpg] '
+                  'https://packages.cloudpanel.io/ce/v2/deb/bookworm/ stable main\n'
+                  'deb https://vendor.example/packages bookworm main\n'
+                  'deb https://vendor.example/common ./\n')
+        files = {Path('sources.list'): fixture(12), path: vendor}
+        with self.assertRaises(ValueError):
+            u.plan(files, 12, 13)
+        changes = []
+        self.assertEqual(u.plan(files, 12, 12, vendors=[])[path], vendor)
+        self.assertEqual(u.plan(files, 12, 13, vendors=changes)[path], vendor.replace('bookworm', 'trixie'))
+        self.assertEqual(len(changes), 3)
+        with self.assertRaises(ValueError):
+            u.plan({path: fixture(12) + 'deb [trusted=yes] https://vendor.example bookworm main'}, 12, 13, vendors=[])
+        with self.assertRaises(ValueError):
+            u.plan({path: fixture(12) + 'deb https://vendor.example bullseye main'}, 12, 13, vendors=[])
+
+    def test_vendor_deb822(self):
+        path = Path('vendor.sources')
+        data = ('Types: deb\nURIs: https://vendor.example/apt\nSuites: bookworm\n'
+                'Architectures: amd64\nComponents: main\nSigned-By: /etc/keyrings/vendor.gpg\n')
+        files = {path: data, Path('sources.list'): fixture(12)}
+        self.assertEqual(u.plan(files, 12, 13, vendors=[])[path], data.replace('bookworm', 'trixie'))
+
+    def test_protected_removals(self):
+        for package in ('cloudpanel', 'nginx', 'php8.2-fpm', 'mysql-server', 'mariadb-server', 'openssh-server'):
+            with patch.object(u, 'capture', return_value='Remv ' + package + ' [1.2]'), self.assertRaises(ValueError):
+                u.check_removals()
+        with patch.object(u, 'capture', return_value='Remv old-library [1.0]'):
+            u.check_removals()
+
+    def test_pinned_host_requires_opt_in(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root/'preferences.d').mkdir()
+            pin = root/'preferences.d/00packages.cloudpanel.io.pref'
+            pin.write_text('Package: *\nPin: origin packages.cloudpanel.io\nPin-Priority: 1000\n')
+            (root/'sources.list').write_text(fixture(12)+'deb https://packages.cloudpanel.io/ce/v2/deb/bookworm/ stable main\n')
+            def capture(*args):
+                if args[0] == 'dpkg' and '--print-architecture' in args:
+                    return 'amd64'
+                if 'LIST' in args:
+                    return 'LIST=/etc/apt/sources.list PARTS=/etc/apt/sources.list.d/'
+                return ''
+            with patch.multiple(u, APT=root, RUN=root, KEY=str(pin), detect=lambda:12, capture=capture, free_space=lambda:None), \
+                 patch.object(u.os.path, 'lexists', return_value=False), patch.object(u.shutil, 'which', return_value=None), \
+                 patch.object(Path, 'is_symlink', lambda path: path.name in ('bin','sbin','lib')), \
+                 patch.object(u, 'upgrade') as upgrade, patch('sys.stdout', io.StringIO()) as out:
+                with patch('sys.argv', ['test']), self.assertRaisesRegex(ValueError, 'with-vendors'):
+                    u.main()
+                with patch('sys.argv', ['test','--with-vendors','--dry-run']):
+                    u.main()
+                upgrade.assert_not_called()
+                self.assertIn('/deb/trixie/', out.getvalue())
+                with patch('sys.argv', ['test','--with-vendors']):
+                    u.main()
+                upgrade.assert_called_once()
+                self.assertTrue(upgrade.call_args[0][-1])
+
     def test_candidate(self):
         with patch.object(subprocess, 'check_output', return_value='  Candidate: 12.4+deb12u6'):
             u.check_candidate(12)
