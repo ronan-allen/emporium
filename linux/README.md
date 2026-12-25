@@ -65,7 +65,9 @@ Check every vendor URL and suite. This mode replaces exact release names such as
 ( url=https://raw.githubusercontent.com/ronan-allen/emporium/main/linux/debian-upgrade.py; src=$(if command -v curl >/dev/null 2>&1; then curl -fsSL "$url"; else wget -O - "$url"; fi) && python3 -IB -c "$src" --with-vendors )
 ```
 
-The live run updates the current release before checking target indexes. Failed index verification or simulation triggers a source rollback for that stage. Simulated removal of common hosting or OpenSSH server packages stops the run. Other packages can still be removed automatically. Manual review remains necessary for mixed releases, unfamiliar repository options, held packages and custom APT defaults.
+If the official Docker Debian repository already points to Trixie on Debian 12, the wizard previews a temporary switch to Bookworm for the current-release update. It restores Trixie when Debian switches releases. This keeps the signing key and architecture options intact and does not force installed packages to downgrade. If the host needs a reboot before switching, Docker stays on Bookworm until the next run. Schedule downtime for Docker service restarts.
+
+The live run updates the current release before checking target indexes. Failed index verification or simulation triggers a source rollback for that stage. Simulated removal of common hosting, Docker or OpenSSH server packages stops the run. Other packages can still be removed automatically. Manual review remains necessary for mixed releases, unfamiliar repository options, held packages and custom APT defaults.
 
 ### Upgrade
 

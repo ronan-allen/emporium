@@ -242,7 +242,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(u.plan(files, 12, 13, vendors=[])[path], data.replace('bookworm', 'trixie'))
 
     def test_protected_removals(self):
-        for package in ('cloudpanel', 'nginx', 'php8.2-fpm', 'mysql-server', 'mariadb-server', 'openssh-server'):
+        for package in ('cloudpanel', 'nginx', 'php8.2-fpm', 'mysql-server', 'mariadb-server', 'openssh-server',
+                        'docker-ce', 'docker-ce-cli', 'containerd.io', 'docker-compose-plugin', 'docker-buildx-plugin'):
             with patch.object(u, 'capture', return_value='Remv ' + package + ' [1.2]'), self.assertRaises(ValueError):
                 u.check_removals()
         with patch.object(u, 'capture', return_value='Remv old-library [1.0]'):
@@ -307,6 +308,43 @@ class UpgradeTests(unittest.TestCase):
                         'mirror+file:///etc/apt/mirrors/debian-security.list'):
             with self.assertRaises(ValueError):
                 u.plan({path:source.replace('mirror+file:/etc/apt/mirrors/debian.list',invalid)},12,13,vendors=[])
+
+    def test_docker_ahead_of_bookworm(self):
+        uri = 'https://download.docker.com/linux/debian'
+        key = '/usr/share/keyrings/docker-archive-keyring.gpg'
+        for name, data in [
+            ('docker.list', f'deb [arch=amd64 signed-by={key}] {uri} trixie stable\n'),
+            ('docker.sources', f'Types: deb\nURIs: {uri}/\nSuites: trixie\nComponents: stable\n'
+                               f'Architectures: amd64\nSigned-By: {key}\n')
+        ]:
+            with self.subTest(name=name):
+                path = Path(name)
+                files = {Path('sources.list'): fixture(12), path: data}
+                preparations = []
+                prepared = u.plan(files, 12, 12, vendors=preparations)
+                target = u.plan(files, 12, 13, vendors=[])
+                self.assertEqual(prepared[path], data.replace('trixie', 'bookworm'))
+                self.assertEqual(target[path], data)
+                self.assertEqual(target, u.plan(prepared, 12, 13, vendors=[]))
+                self.assertTrue(preparations[0][1].endswith(' bookworm'))
+                self.assertEqual(files[path], data)
+                with self.assertRaises(ValueError):
+                    u.plan(files, 12, 13)
+
+    def test_docker_exception_is_narrow(self):
+        uri = 'https://download.docker.com/linux/debian'
+        for url, suites in [(uri, ['bullseye']), (uri, ['bookworm', 'trixie']),
+                            (uri + '/other', ['trixie']), ('https://vendor.example/apt', ['trixie'])]:
+            with self.assertRaisesRegex(ValueError, 'Mixed vendor releases'):
+                u.vendor_entry(url, suites, 12, 13, [])
+
+    def test_docker_version_report(self):
+        packages = 'ii \tdocker-ce\t5:29.0~debian.13~trixie\nii \tcontainerd.io\t1.7\nrc \tdocker-ce-cli\t1'
+        with patch.object(u, 'capture', return_value=packages), patch('sys.stdout', io.StringIO()) as out:
+            u.report_docker()
+        self.assertIn('debian.13', out.getvalue())
+        self.assertIn('containerd.io', out.getvalue())
+        self.assertNotIn('docker-ce-cli', out.getvalue())
 
     def test_candidate(self):
         with patch.object(subprocess, 'check_output', return_value='  Candidate: 12.4+deb12u6'):

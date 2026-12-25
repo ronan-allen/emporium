@@ -105,6 +105,11 @@ def vendor_entry(uri, suites, current, version, entries):
     require(host != 'debian.org' and not host.endswith('.debian.org'),
             'Unrecognised Debian mirror. Review this source manually.')
     old, new = RELEASE[current], RELEASE[version]
+    # Docker's official Debian endpoint serves both suites. An entry already
+    # on Trixie must use Bookworm during preparation, then return to Trixie.
+    if (current == 12 and version in (12, 13) and suites == ['trixie']
+            and uri.rstrip('/') == 'https://download.docker.com/linux/debian'):
+        old = 'trixie'
     segments = parts.path.split('/')
     require(not (set(segments + suites) & (set(RELEASE.values()) - {old})),
             'Mixed vendor releases on ' + host)
@@ -363,6 +368,14 @@ def source_summary(path, text):
                 yield repo_host(match[1]), match[2]
 
 
+def installed_packages():
+    packages = capture('dpkg-query', '-W', '-f=${db:Status-Abbrev}\\t${Package}\\t${Version}\\n')
+    for line in packages.splitlines():
+        status, package, version = line.split('\t')
+        if status[1:2] == 'i':
+            yield package, version
+
+
 def diagnose(current):
     section('EMPORIUM   /   DEBIAN   /   READ-ONLY DIAGNOSTICS')
     row('Release', 'Debian {} ({})'.format(current, RELEASE[current]))
@@ -375,10 +388,8 @@ def diagnose(current):
                 suites = '[custom suite]'
             row(path.name, host + '  ' + suites)
     section('Installed hosting packages')
-    packages = capture('dpkg-query', '-W', '-f=${db:Status-Abbrev}\\t${Package}\\t${Version}\\n')
-    for line in packages.splitlines():
-        status, package, version = line.split('\t')
-        if status[1:2] == 'i' and re.fullmatch(
+    for package, version in installed_packages():
+        if re.fullmatch(
                 r'cloudpanel(?:-.*)?|clp(?:-.*)?|nginx(?:-core|-full)?|(?:mysql|mariadb|percona)(?:-community)?-server(?:-[0-9.]+)?|php[0-9.]+-fpm',
                 package):
             row(package, version)
@@ -467,13 +478,21 @@ def check_candidate(version):
     check_removals()
 
 
+def report_docker():
+    for package, version in installed_packages():
+        if (package.startswith('docker-') or package in ('docker.io', 'containerd.io')):
+            row(package, version)
+    print('  Repository correction only. No package downgrades are forced.')
+
+
 def check_removals():
     simulation = capture('apt-get', '-s', 'dist-upgrade')
     removals = re.findall(r'(?m)^Remv (\S+)', simulation)
     print('Simulated removals:', ', '.join(removals) or 'none')
     protected = [p for p in removals if re.match(
-        r'^(?:cloudpanel|clp|nginx|php[0-9.]*-fpm|(?:mysql|mariadb|percona)(?:-community)?-server|openssh-server)(?:$|[-:])', p)]
-    require(not protected, 'APT would remove hosting or SSH packages: ' + ', '.join(protected))
+        r'^(?:cloudpanel|clp|nginx|php[0-9.]*-fpm|(?:mysql|mariadb|percona)(?:-community)?-server|'
+        r'openssh-server|docker-ce|docker\.io|containerd\.io|docker-compose-plugin|docker-buildx-plugin)(?:$|[-:])', p)]
+    require(not protected, 'APT would remove hosting, Docker or SSH packages: ' + ', '.join(protected))
 
 
 def activate(before, after, version):
@@ -591,15 +610,24 @@ def main():
         current, RELEASE[current].title(), current+1, RELEASE[current+1].title()))
     preflight(current, args.with_vendors)
     files = read_sources()
-    prepared = plan(files, current, current, vendors=[] if args.with_vendors else None)
+    preparation = [] if args.with_vendors else None
+    prepared = plan(files, current, current, vendors=preparation)
     entries = []
     vendors = [] if args.with_vendors else None
     target = plan(files, current, current+1, entries, vendors)
     show_plan(files, prepared, target, entries, args.diff)
     if args.with_vendors:
         section('Third-party sources  /  existing pins retained')
+        corrections = {before: during for before, during in preparation if before != during}
+        if corrections:
+            row('Docker', 'Trixie source detected on Bookworm')
+            report_docker()
         for before, after in dict.fromkeys(vendors):
-            if before == after:
+            if before in corrections:
+                row('Current', before)
+                row('Preparation', corrections[before])
+                row('Upgrade', after)
+            elif before == after:
                 row('Unchanged', before)
             else:
                 row('From', before)
