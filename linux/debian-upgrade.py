@@ -52,17 +52,27 @@ def security(version):
 Change = namedtuple('Change', 'old new types origin destination firmware')
 
 
+def cloud_mirror(uri):
+    """Debian cloud images delegate mirror selection to these two APT lists."""
+    match = re.fullmatch(r'mirror\+file:(?://)?/etc/apt/mirrors/(debian(?:-security)?)\.list', uri)
+    return match[1] if match else None
+
+
 def repository(uri, suites, components, types, current, version, seen, entries):
     origin = '/'.join(uri.split('/')[:3])
     if re.fullmatch(r'https?://security\.debian\.org/?', uri):
         uri = 'https://security.debian.org/debian-security'
     match = re.fullmatch(r'https?://(deb|security|archive|ftp(?:\.[a-z]{2})?)\.debian\.org/(debian(?:-security)?)/?', uri)
-    require(match, 'Unsupported mirror or third-party repository. Review it manually.')
+    cloud = cloud_mirror(uri)
+    require(match or cloud, 'Unsupported mirror or third-party repository. Run --diagnose to inspect sources.')
+    if cloud:
+        origin = uri
     require(types and set(types) <= {'deb', 'deb-src'}, 'Unsupported source type.')
     require(components and set(components) <= {'main', 'contrib', 'non-free', 'non-free-firmware'},
             'Unsupported component.')
     require(suites, 'Missing suite.')
-    is_security = match[2] == 'debian-security'
+    archive = cloud or match[2]
+    is_security = archive == 'debian-security'
     converted = []
     for suite in suites:
         if is_security:
@@ -78,10 +88,12 @@ def repository(uri, suites, components, types, current, version, seen, entries):
     if added:
         components.append('non-free-firmware')
     host = 'archive' if version <= 11 else 'deb'
+    preserve = cloud and version >= 12
+    destination = uri if preserve else 'https://' + host + '.debian.org'
     if entries is not None:
         for old, new in zip(suites, converted):
-            entries.append(Change(old, new, types, origin, 'https://' + host + '.debian.org', added))
-    return 'https://' + host + '.debian.org/' + match[2], ' '.join(converted), ' '.join(components)
+            entries.append(Change(old, new, types, origin, destination, added))
+    return (uri if preserve else destination + '/' + archive), ' '.join(converted), ' '.join(components)
 
 
 def vendor_entry(uri, suites, current, version, entries):
@@ -109,6 +121,10 @@ def vendor_entry(uri, suites, current, version, entries):
 
 
 def vendor_uri(uri):
+    if cloud_mirror(uri):
+        return False
+    if urlsplit(uri).scheme == 'mirror+file':
+        raise ValueError('Nonstandard mirror list. Check the URIs field in this file.')
     host = urlsplit(uri).hostname or ''
     return host != 'debian.org' and not host.endswith('.debian.org')
 
@@ -170,7 +186,24 @@ def convert(text, deb822, current, version, seen, entries, vendors):
         require(required <= fields.keys() <= required | {'signed-by', 'enabled'}, 'Unsupported deb822 fields.')
         require(fields.get('signed-by', (0, KEY))[1] == KEY, 'Custom signing key requires manual review.')
         require(fields.get('enabled', (0, 'yes'))[1].lower() == 'yes', 'Invalid Enabled field.')
-        data = repository(fields['uris'][1], fields['suites'][1].split(), fields['components'][1].split(),
+        uri = fields['uris'][1]
+        suites = fields['suites'][1].split()
+        if current == 12 and 'bookworm-backports' in suites:
+            # Validate the archive and components even for a backports-only stanza.
+            repository(uri, ['bookworm'], fields['components'][1].split(), fields['types'][1].split(),
+                       current, version, set(), None)
+            suites = [suite for suite in suites if suite != 'bookworm-backports']
+            if entries is not None:
+                entries.append(Change('bookworm-backports', 'disabled', fields['types'][1].split(),
+                                      uri, uri, False))
+            if not suites:
+                if 'enabled' in fields:
+                    lines[fields['enabled'][0]] = 'Enabled: no'
+                else:
+                    lines.insert(0, 'Enabled: no')
+                blocks[i] = '\n'.join(lines) + ('\n' if blocks[i].endswith('\n') else '')
+                continue
+        data = repository(uri, suites, fields['components'][1].split(),
                           fields['types'][1].split(), current, version, seen, entries)
         for field, value in zip(('URIs', 'Suites', 'Components'), data):
             lines[fields[field.lower()][0]] = field + ': ' + value
@@ -237,6 +270,8 @@ def show_plan(files, prepared, target, entries, detailed):
             mirrors[entry.origin] = entry.destination
     for (old, new), kinds in groups.items():
         label = 'Security' if new.endswith('-security') else 'Updates' if new.endswith('-updates') else 'Base'
+        if old.endswith('-backports'):
+            label = 'Backports'
         row(label, '{:<20} →  {:<19} {}'.format(old, new, ' + '.join(sorted(kinds))))
     if any(entry.old.startswith('bullseye') for entry in entries):
         row('Preparation', 'Update Bullseye from archive.debian.org first')
@@ -300,6 +335,10 @@ def show_pins(found):
 
 
 def repo_host(uri):
+    if cloud_mirror(uri):
+        return uri
+    if uri.startswith('mirror+file:'):
+        return '[custom mirror list]'
     try:
         return urlsplit(uri).hostname or '[local or custom source]'
     except ValueError:

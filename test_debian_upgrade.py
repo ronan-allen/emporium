@@ -276,6 +276,38 @@ class UpgradeTests(unittest.TestCase):
                 upgrade.assert_called_once()
                 self.assertTrue(upgrade.call_args[0][-1])
 
+    def test_cloud_mirrors_with_pins_and_vendor(self):
+        path = Path('debian.sources')
+        vendor = Path('cloudpanel.list')
+        sources = (fixture(12, True)
+                   .replace('http://deb.debian.org/debian', 'mirror+file:///etc/apt/mirrors/debian.list')
+                   .replace('http://security.debian.org/debian-security',
+                            'mirror+file:///etc/apt/mirrors/debian-security.list')
+                   .replace('bookworm-updates', 'bookworm-updates bookworm-backports'))
+        files = {path: sources, vendor: 'deb https://example.org/ce/bookworm/ stable main\n'}
+        vendors, entries = [], []
+        current = u.plan(files, 12, 12, vendors=[])
+        target = u.plan(files, 12, 13, entries, vendors)
+        self.assertEqual(len(vendors), 1)
+        self.assertIn('/ce/trixie/', target[vendor])
+        self.assertIn('bookworm-backports', [entry.old for entry in entries])
+        self.assertNotIn('backports', current[path])
+        self.assertIn('Suites: trixie trixie-updates\n', target[path])
+        self.assertIn('Suites: trixie-security\n', target[path])
+        self.assertEqual(target[path].count('mirror+file:///etc/apt/mirrors/'), 2)
+        self.assertEqual(target, u.plan(current, 12, 13, vendors=[]))
+        self.assertEqual(target[path], u.plan({path:sources}, 12, 13)[path])
+
+    def test_standalone_backports_and_unknown_mirrors(self):
+        path = Path('debian.sources')
+        stanza = 'Types: deb\nURIs: mirror+file:/etc/apt/mirrors/debian.list\nSuites: bookworm-backports\nComponents: main\n'
+        source = fixture(12, True) + '\n' + stanza
+        self.assertIn('Enabled: no\n' + stanza, u.plan({path:source},12,13,vendors=[])[path])
+        for invalid in ('mirror+file:///tmp/unknown.list', 'https://login:pass@vendor.example/apt',
+                        'mirror+file:///etc/apt/mirrors/debian-security.list'):
+            with self.assertRaises(ValueError):
+                u.plan({path:source.replace('mirror+file:/etc/apt/mirrors/debian.list',invalid)},12,13,vendors=[])
+
     def test_candidate(self):
         with patch.object(subprocess, 'check_output', return_value='  Candidate: 12.4+deb12u6'):
             u.check_candidate(12)
